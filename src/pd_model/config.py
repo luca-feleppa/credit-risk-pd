@@ -25,12 +25,16 @@ PROCESSED_DIR: Path = DATA_DIR / "processed"
 REPORTS_DIR: Path = ROOT_DIR / "reports"
 FIGURES_DIR: Path = REPORTS_DIR / "figures"
 MODELS_DIR: Path = DATA_DIR / "models"  # fitted models, predictions, metrics (not versioned)
+EXTERNAL_DIR: Path = DATA_DIR / "external"  # cached macro downloads (Part 2, not versioned)
+TABLES_DIR: Path = REPORTS_DIR / "tables"
 
 RAW_FILE: Path = RAW_DIR / "accepted_2007_to_2018Q4.csv.gz"
 RAW_PARQUET: Path = INTERIM_DIR / "accepted_raw.parquet"
 PERIMETER_PARQUET: Path = INTERIM_DIR / "loans_perimeter.parquet"
 INGESTION_LOG: Path = INTERIM_DIR / "ingestion_counts.json"
 FEATURES_PARQUET: Path = PROCESSED_DIR / "loans_features.parquet"
+MACRO_STATE_PARQUET: Path = PROCESSED_DIR / "macro_state.parquet"
+MACRO_NATIONAL_PARQUET: Path = PROCESSED_DIR / "macro_national.parquet"
 
 CSV_CHUNKSIZE: int = 200_000
 FIGURE_DPI: int = 150

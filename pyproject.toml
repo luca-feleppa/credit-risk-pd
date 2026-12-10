@@ -16,6 +16,8 @@ dependencies = [
     "shap>=0.45",
     "matplotlib>=3.8",
     "statsmodels>=0.14",
+    "openpyxl>=3.1.5",
+    "requests>=2.34.2",
 ]
 
 [dependency-groups]

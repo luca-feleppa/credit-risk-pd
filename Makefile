@@ -1,4 +1,4 @@
-.PHONY: all data eda features train evaluate freeze final report test lint
+.PHONY: all data eda features train evaluate freeze final report test lint macro
 
 all: data eda features train evaluate report
 
@@ -35,6 +35,10 @@ FINAL_DONE := $(wildcard data/models/final_evaluation_done.json)
 report:
 	uv run python -m pd_model.report
 	uv run python -m pd_model.explain $(if $(FINAL_DONE),--final,)
+
+# Part 2: real-time macro data (needs FRED_API_KEY in the environment; cached in data/external).
+macro:
+	uv run python -m pd_model.macro
 
 test:
 	uv run pytest

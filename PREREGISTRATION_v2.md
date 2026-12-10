@@ -376,4 +376,52 @@ _Nessuna al momento della redazione._
 
 ## 9. Risultati
 
-_Da compilare dopo i milestone P2-1 … P2-4._
+Pre-registrazione congelata al commit `feaf758982c791f23c52204e1d080ed3148e397a` (tag
+`prereg-v2-freeze`). I risultati seguenti sono successivi a quel commit.
+
+### 9.1 P2-1 — Dati macro
+
+Dettagli in [reports/tables/p2_macro_coverage.md](reports/tables/p2_macro_coverage.md) e
+nella figura [p2_macro_national.png](reports/figures/p2_macro_national.png). Nessun dato sui
+prestiti è stato usato oltre a mese di emissione e stato, per la copertura.
+
+- **Fonti scaricate il 2026-12-10:**
+  - 51 serie `{ST}UR` e 51 serie `{ST}STHPI` (50 stati più DC) e `PAYEMS`, con tutte le
+    vintage ALFRED 2005–2015;
+  - `BAA10Y` giornaliera;
+  - il file SPF `medianLevel.xlsx` e il calendario dei rilasci SPF.
+
+  Sorgenti, orari e hash SHA-256 sono in un manifest locale in `data/external/`, non versionato.
+- **Look-ahead: zero violazioni** su tutte e sei le variabili. Per ogni valore il controllo
+  verifica tre condizioni:
+  - pubblicazione strettamente prima della data di informazione;
+  - periodo osservato concluso entro quella data;
+  - per le vintage, periodo concluso entro la data della vintage.
+
+  Il controllo gira a ogni esecuzione e nei test.
+- **Età dei valori alla data di informazione:**
+  - disoccupazione statale: periodo osservato 2–3 mesi prima;
+  - HPI statale: trimestre osservato 5–7 mesi prima, per il ritardo di pubblicazione FHFA;
+  - payroll: 2 mesi prima;
+  - indagine SPF: rilasciata da 6 a 84 giorni prima;
+  - spread BAA: media del mese completo precedente.
+- **Copertura:** 100% dal 2009 per tutte le variabili. Valori mancanti, con flag e mai
+  riempiti:
+  - `state_ur`: 29 prestiti del 2007. Solo 7 stati (AR, IL, IN, KY, MO, MS, TN) hanno vintage
+    ALFRED prima del giugno 2007;
+  - `state_hpi_yoy`: 1.124 prestiti emessi fino al giugno 2008, perché la prima vintage
+    ALFRED dell'HPI statale è del 22 maggio 2008. Il numero coincide con la stima del §3.3.
+- **Revisioni di `BAA10Y`:** confrontati i valori giornalieri di oggi con la prima vintage
+  ALFRED disponibile (2014-01-27), sui 2.019 giorni in comune nessun valore è diverso. La
+  serie si conferma non rivista, come assunto dalla regola 3 del §3.2.
+- **SPF:** l'errata della Philadelphia Fed non riporta correzioni a `UNEMP` per le indagini
+  2006–2015. Sono state usate 35 indagini, dal 2007Q1 al 2015Q3.
+- **Osservazione per lo stadio B**, fatta sui soli dati macro:
+  - dopo il 2010 l'aspettativa SPF (tra −0,7 e −0,3 punti) e lo spread BAA (tra 2,2 e 3,4
+    punti) variano poco;
+  - la crescita del payroll sale lentamente, da circa 0 a circa +2,4%;
+  - la grande variazione è nel 2008–2010, dove i vintage di prestiti sono piccoli.
+
+  Il backtest 2011–2014 avrà quindi poca variazione temporale da sfruttare. È un limite noto
+  prima di stimare lo stadio B, non un risultato.
+- **Deviazioni:** nessuna.
