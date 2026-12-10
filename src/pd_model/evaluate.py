@@ -276,8 +276,13 @@ def _is_excluded(col: str) -> bool:
         | set(config.LEAKAGE_COLUMNS)
         | set(config.ID_TEXT_COLUMNS)
         | set(config.LENDER_COLUMNS)
+        | set(config.EXCLUDED_FEATURES)
     )
-    prefixes = config.LEAKAGE_PREFIXES + ("issue_",)
+    prefixes = config.LEAKAGE_PREFIXES + config.EXCLUDED_FEATURE_PREFIXES + ("issue_",)
+    if col.endswith(config.MISSING_FLAG_SUFFIX):  # the flag of an excluded variable
+        base = col.removesuffix(config.MISSING_FLAG_SUFFIX)
+        if base not in config.REPLACED_RAW_COLUMNS and _is_excluded(base):
+            return True
     return col in excluded or col.startswith(prefixes)
 
 
@@ -285,8 +290,10 @@ def model_feature_columns(df: pd.DataFrame) -> list[str]:
     """Candidate features for the main models.
 
     Drops target, split and date columns (anything starting with ``issue_``),
-    leakage columns, identifiers/free text and the lender's own risk outputs
-    (grade, sub_grade, int_rate), plus datetime columns.
+    leakage columns, identifiers/free text, the lender's own risk outputs
+    (grade, sub_grade, int_rate), the exclusions approved after the EDA
+    (``config.EXCLUDED_FEATURES``, E1-E9: the columns stay in the data), plus
+    datetime columns.
     """
     return [
         c
@@ -304,8 +311,8 @@ def _predict_all(models: dict[str, object], df: pd.DataFrame) -> dict[str, np.nd
     preds: dict[str, np.ndarray] = {}
     for name, model in models.items():
         preds[name] = np.asarray(model.predict_proba(df), dtype=float)  # type: ignore[attr-defined]
-        if name == "gbm" and getattr(model, "calibrator", None) is not None:
-            preds["gbm_raw"] = np.asarray(model.predict_raw(df), dtype=float)  # type: ignore[attr-defined]
+        if getattr(model, "calibrator", None) is not None:
+            preds[f"{name}_raw"] = np.asarray(model.predict_raw(df), dtype=float)  # type: ignore[attr-defined]
     return preds
 
 

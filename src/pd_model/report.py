@@ -25,11 +25,15 @@ from pd_model.evaluate import (  # noqa: E402
     brier,
     calibration_table,
     gini,
+    pd_by_group,
 )
+
+TABLES_DIR: Path = config.REPORTS_DIR / "tables"
 
 MODEL_LABELS: dict[str, str] = {
     "benchmark": "Benchmark (sub_grade)",
-    "scorecard": "Scorecard (WoE + logit)",
+    "scorecard_raw": "Scorecard (raw)",
+    "scorecard": "Scorecard (calibrated)",
     "gbm_raw": "LightGBM (raw)",
     "gbm": "LightGBM (calibrated)",
 }
@@ -69,19 +73,27 @@ def plot_roc(curves: dict[str, tuple[np.ndarray, np.ndarray]], path: Path, sampl
 
 def plot_calibration(
     y: np.ndarray, p_before: np.ndarray, p_after: np.ndarray, path: Path, sample: str,
-    n_bins: int = 10,
+    n_bins: int = 10, model: str = "",
 ) -> Path:
     """Decile calibration curve before and after calibration."""
     fig, ax = plt.subplots(figsize=(6, 6))
     b_before, b_after = brier(y, p_before), brier(y, p_after)
+    top = float(np.mean(y))
     for label, p, b in (("before", p_before, b_before), ("after", p_after, b_after)):
         table = calibration_table(y, p, n_bins)
         ax.plot(table["mean_pd"], table["observed_rate"], marker="o",
-                label=f"{label} calibration (Brier {b:.4f})")
-    lim = float(max(np.max(p_before), np.max(p_after), np.mean(y) * 2))
+                label=f"{label} calibration (Brier {b:.4f}, mean PD {np.mean(p):.1%})")
+        top = max(top, float(table["mean_pd"].max()), float(table["observed_rate"].max()))
+    lim = top * 1.1
     ax.plot([0, lim], [0, lim], color="grey", linestyle="--", linewidth=0.8)
+    ax.set_xlim(0, lim)
+    ax.set_ylim(0, lim)
     verdict = "improves" if b_after < b_before else "does not improve"
-    ax.set_title(f"Calibration {verdict} the Brier score on {sample}")
+    prefix = f"{model}: c" if model else "C"
+    in_sample = "\n(in-sample: the calibrator is fitted on this sample)"
+    note = in_sample if sample == "validation" else ""
+    ax.set_title(f"{prefix}alibration {verdict} the Brier score on {sample}; "
+                 f"observed rate {np.mean(y):.1%}{note}", fontsize=9)
     ax.set_xlabel("Mean predicted PD (decile)")
     ax.set_ylabel("Observed default rate")
     ax.legend(loc="upper left", fontsize=8)
@@ -135,6 +147,13 @@ def to_markdown(df: pd.DataFrame, floatfmt: str = ".4f") -> str:
     return "\n".join([header, sep, *body]) + "\n"
 
 
+def write_markdown_table(df: pd.DataFrame, path: Path, title: str) -> Path:
+    """Write ``df`` as a markdown table under a ``# title`` heading."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {title}" + "\n\n" + to_markdown(df), encoding="utf-8")
+    return path
+
+
 def write_table(df: pd.DataFrame, stem: Path) -> tuple[Path, Path]:
     """Write ``df`` as ``<stem>.csv`` and ``<stem>.md``."""
     stem.parent.mkdir(parents=True, exist_ok=True)
@@ -144,24 +163,60 @@ def write_table(df: pd.DataFrame, stem: Path) -> tuple[Path, Path]:
     return csv_path, md_path
 
 
+def choose_main_model(validation: dict[str, dict[str, float]],
+                      tie: float = config.MAIN_MODEL_TIE) -> tuple[str, pd.DataFrame]:
+    """Main model by the pre-registered rule (PREREGISTRATION.md, section 7.1).
+
+    Highest validation Gini of the uncalibrated PD between scorecard and
+    LightGBM; the scorecard wins when the gap is below ``tie``.
+    """
+    gini_sc = validation["scorecard_raw"]["gini"]
+    gini_gbm = validation["gbm_raw"]["gini"]
+    main_model = "gbm" if gini_gbm - gini_sc >= tie else "scorecard"
+    table = pd.DataFrame({
+        "model": ["scorecard", "gbm"],
+        "validation_gini_raw": [gini_sc, gini_gbm],
+        "main_model": [main_model == "scorecard", main_model == "gbm"],
+    })
+    return main_model, table
+
+
 def main() -> None:
     """Build figures and tables from ``evaluate`` outputs."""
     preds = pd.read_parquet(MODELS_DIR / "predictions.parquet")
     metrics = json.loads((MODELS_DIR / "metrics.json").read_text(encoding="utf-8"))
-    write_table(metrics_table(metrics["metrics"]), config.REPORTS_DIR / "metrics")
+    table = metrics_table(metrics["metrics"])
+    write_table(table, config.REPORTS_DIR / "metrics")
 
     sample = "test" if "test" in set(preds[SPLIT_COL]) else "validation"
+    if sample == "validation":
+        write_markdown_table(table, TABLES_DIR / "m4_metrics_train_validation.md",
+                             "Metrics on train and validation (test not used)")
+        if {"scorecard_raw", "gbm_raw"} <= set(metrics["metrics"]["validation"]):
+            main_model, choice = choose_main_model(metrics["metrics"]["validation"])
+            write_markdown_table(choice, TABLES_DIR / "m4_main_model.md",
+                                 f"Main model by the pre-registered rule: {main_model}")
     df = preds[preds[SPLIT_COL] == sample]
     y = df[config.TARGET].to_numpy()
     curves = {
         c.removeprefix("pd_"): (y, df[c].to_numpy())
         for c in df.columns
-        if c.startswith("pd_") and c != "pd_gbm_raw"
+        if c.startswith("pd_") and not c.endswith("_raw")
     }
     plot_roc(curves, config.FIGURES_DIR / f"roc_{sample}.png", sample)
-    if {"pd_gbm_raw", "pd_gbm"} <= set(df.columns):
-        plot_calibration(y, df["pd_gbm_raw"].to_numpy(), df["pd_gbm"].to_numpy(),
-                         config.FIGURES_DIR / f"calibration_{sample}.png", sample)
+    for name in ("scorecard", "gbm"):
+        if {f"pd_{name}_raw", f"pd_{name}"} <= set(df.columns):
+            plot_calibration(y, df[f"pd_{name}_raw"].to_numpy(), df[f"pd_{name}"].to_numpy(),
+                             config.FIGURES_DIR / f"calibration_{name}_{sample}.png", sample,
+                             model=MODEL_LABELS.get(name, name).split(" (")[0])
+    if "grade" in df.columns:
+        by_grade = []
+        for c in [c for c in df.columns if c.startswith("pd_")]:
+            t = pd_by_group(y, df[c].to_numpy(), df["grade"].to_numpy())
+            by_grade.append(t.assign(model=MODEL_LABELS.get(c[3:], c[3:])))
+        write_markdown_table(pd.concat(by_grade, ignore_index=True),
+                             TABLES_DIR / f"pd_by_grade_{sample}.md",
+                             f"Mean predicted PD vs observed default rate by grade ({sample})")
 
     preds["issue_year"] = pd.to_datetime(preds[config.DATE_COL]).dt.year
     plot_default_rate(preds, "issue_year", config.FIGURES_DIR / "default_rate_by_vintage.png")

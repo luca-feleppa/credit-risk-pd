@@ -1,12 +1,15 @@
 """LightGBM PD model with early stopping, monotone constraints and calibration.
 
-Early stopping and calibration both use the validation set (issued 2014);
-the test set is never seen here.
+Tuning (grid ``config.GBM_GRID``), early stopping and calibration all use the
+validation set (issued 2014); the test set is never seen here.
+``python -m pd_model.gbm`` writes the fitted model to ``config.MODELS_DIR``
+and the tuning / calibration tables to ``reports/tables``.
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,16 +17,16 @@ import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sklearn.isotonic import IsotonicRegression
-from sklearn.linear_model import LogisticRegression
 
 from pd_model import config
+from pd_model.calibration import Calibrator, fit_best_calibrator
 from pd_model.config import MODELS_DIR
-from pd_model.evaluate import brier, gini, load_splits, model_feature_columns
+from pd_model.evaluate import auc, brier, gini, load_splits, model_feature_columns
+from pd_model.report import TABLES_DIR, write_markdown_table
 
 DEFAULT_PARAMS: dict[str, Any] = {
     "objective": "binary",
-    "learning_rate": 0.03,
+    "learning_rate": config.GBM_LEARNING_RATE,
     "n_estimators": 5000,
     "num_leaves": 31,
     "min_child_samples": 500,
@@ -35,40 +38,6 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "n_jobs": -1,
     "verbose": -1,
 }
-EPS = 1e-6
-
-
-def _logit(p: np.ndarray) -> np.ndarray:
-    p = np.clip(p, EPS, 1 - EPS)
-    return np.log(p / (1 - p))
-
-
-@dataclass
-class Calibrator:
-    """Maps raw model PDs to calibrated PDs (isotonic or Platt/sigmoid)."""
-
-    method: str = "isotonic"
-    estimator_: Any = None
-
-    def fit(self, p_raw: np.ndarray, y: np.ndarray) -> Calibrator:
-        """Fit the mapping on (raw PD, outcome) pairs."""
-        p_raw, y = np.asarray(p_raw, dtype=float), np.asarray(y, dtype=int)
-        if self.method == "isotonic":
-            self.estimator_ = IsotonicRegression(
-                y_min=0.0, y_max=1.0, out_of_bounds="clip", increasing=True
-            ).fit(p_raw, y)
-        elif self.method == "sigmoid":
-            self.estimator_ = LogisticRegression(C=1e6).fit(_logit(p_raw).reshape(-1, 1), y)
-        else:
-            raise ValueError(f"Unknown calibration method: {self.method}")
-        return self
-
-    def transform(self, p_raw: np.ndarray) -> np.ndarray:
-        """Calibrated PD."""
-        p_raw = np.asarray(p_raw, dtype=float)
-        if self.method == "isotonic":
-            return np.asarray(self.estimator_.predict(p_raw), dtype=float)
-        return self.estimator_.predict_proba(_logit(p_raw).reshape(-1, 1))[:, 1]
 
 
 @dataclass
@@ -79,6 +48,7 @@ class GBMModel:
     features: list[str]
     categories: dict[str, list] = field(default_factory=dict)
     calibrator: Calibrator | None = None
+    params: dict[str, Any] = field(default_factory=dict)
 
     def prepare(self, X: pd.DataFrame) -> pd.DataFrame:
         """Select features and encode categoricals with the training categories."""
@@ -136,15 +106,16 @@ def fit_gbm(
     X_val: pd.DataFrame,
     y_val: np.ndarray | pd.Series,
     params: dict[str, Any] | None = None,
-    early_stopping_rounds: int = 100,
+    early_stopping_rounds: int = config.GBM_EARLY_STOPPING,
 ) -> GBMModel:
     """Fit LightGBM on train with early stopping on validation AUC."""
     features = [c for c in X_train.columns if c not in config.LENDER_COLUMNS]
     categories = learn_categories(X_train[features])
     xt = prepare_features(X_train, features, categories)
     xv = prepare_features(X_val, features, categories)
+    merged = {**DEFAULT_PARAMS, **(params or {})}
     model = lgb.LGBMClassifier(
-        **{**DEFAULT_PARAMS, **(params or {})},
+        **merged,
         monotone_constraints=monotone_vector(features, categories),
         monotone_constraints_method="advanced",
     )
@@ -155,7 +126,7 @@ def fit_gbm(
         eval_metric="auc",
         callbacks=[lgb.early_stopping(early_stopping_rounds, verbose=False)],
     )
-    return GBMModel(model=model, features=features, categories=categories)
+    return GBMModel(model=model, features=features, categories=categories, params=merged)
 
 
 def calibrate(
@@ -172,27 +143,81 @@ def predict_pd(model: GBMModel, X: pd.DataFrame, calibrated: bool = True) -> np.
     return model.predict_proba(X) if calibrated else model.predict_raw(X)
 
 
+def param_grid(grid: dict[str, tuple] = config.GBM_GRID) -> list[dict[str, Any]]:
+    """All combinations of the tuning grid, in a fixed order."""
+    keys = list(grid)
+    return [dict(zip(keys, values, strict=True)) for values in itertools.product(*grid.values())]
+
+
+def tune_gbm(
+    X_train: pd.DataFrame,
+    y_train: np.ndarray | pd.Series,
+    X_val: pd.DataFrame,
+    y_val: np.ndarray | pd.Series,
+    grid: dict[str, tuple] = config.GBM_GRID,
+    base_params: dict[str, Any] | None = None,
+    early_stopping_rounds: int = config.GBM_EARLY_STOPPING,
+) -> tuple[GBMModel, pd.DataFrame]:
+    """Fit one model per grid point; keep the one with the highest validation AUC.
+
+    Returns the best model and a table with one row per grid point.
+    """
+    rows, best, best_auc = [], None, -np.inf
+    for point in param_grid(grid):
+        model = fit_gbm(X_train, y_train, X_val, y_val, {**(base_params or {}), **point},
+                        early_stopping_rounds)
+        val_auc = auc(y_val, model.predict_raw(X_val))
+        rows.append({**point, "best_iteration": int(model.model.best_iteration_),
+                     "validation_auc": val_auc, "validation_gini": 2 * val_auc - 1})
+        if val_auc > best_auc:
+            best, best_auc = model, val_auc
+    table = pd.DataFrame(rows)
+    table["selected"] = table["validation_auc"] == best_auc
+    return best, table  # type: ignore[return-value]
+
+
+def feature_importance(model: GBMModel) -> pd.DataFrame:
+    """Gain importance of each feature (share of total gain)."""
+    gain = model.model.booster_.feature_importance(importance_type="gain")
+    table = pd.DataFrame({"feature": model.features, "gain": gain})
+    table["share"] = table["gain"] / table["gain"].sum()
+    return table.sort_values("gain", ascending=False, ignore_index=True)
+
+
 def main(argv: list[str] | None = None) -> None:
-    """Fit LightGBM (train), early-stop and calibrate (validation), save it."""
+    """Tune LightGBM (train, early stopping on validation), calibrate on validation, save."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--calibration", choices=["isotonic", "sigmoid"], default="isotonic")
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
     splits = load_splits()
     train, val = splits["train"], splits["validation"]
     features = model_feature_columns(train)
-    model = fit_gbm(train[features], train[config.TARGET], val[features], val[config.TARGET])
-    print(f"best iteration: {model.model.best_iteration_}")
-    calibrate(model, val, val[config.TARGET], method=args.calibration)
+    y_train, y_val = train[config.TARGET], val[config.TARGET]
+    model, tuning = tune_gbm(train[features], y_train, val[features], y_val)
+    print(tuning.to_string(index=False))
+
+    calibrator, cv = fit_best_calibrator(model.predict_raw(val), y_val.to_numpy())
+    model.calibrator = calibrator
+    print(cv.to_string(index=False))
+    print(f"calibration method: {calibrator.method}")
     for name, df in (("train", train), ("validation", val)):
         y = df[config.TARGET]
         raw, cal = model.predict_raw(df), model.predict_proba(df)
-        print(
-            f"gbm {name}: Gini {gini(y, cal):.4f} | Brier raw {brier(y, raw):.5f} "
-            f"-> calibrated {brier(y, cal):.5f}"
-        )
+        print(f"gbm {name}: Gini {gini(y, raw):.4f} | Brier raw {brier(y, raw):.5f} "
+              f"-> calibrated {brier(y, cal):.5f}")
+
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, MODELS_DIR / "gbm.joblib")
+    write_markdown_table(tuning, TABLES_DIR / "m4_gbm_tuning.md",
+                         "LightGBM tuning: train 2007-2013, early stopping on validation 2014")
+    write_markdown_table(cv, TABLES_DIR / "m4_gbm_calibration_cv.md",
+                         f"LightGBM calibration, 5-fold CV Brier on validation "
+                         f"(chosen: {calibrator.method})")
+    write_markdown_table(feature_importance(model).head(40), TABLES_DIR / "m4_gbm_importance.md",
+                         "LightGBM feature importance (gain), top 40")
 
 
 if __name__ == "__main__":
-    main()
+    # Import from the package so that pickled classes live in pd_model.gbm, not __main__.
+    from pd_model.gbm import main as _main
+
+    _main()

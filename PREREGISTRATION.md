@@ -153,23 +153,103 @@ Un test automatico fallisce se una di queste colonne compare tra le feature.
 - colonne `mths_since_*` e simili: un valore mancante significa "evento mai avvenuto". Non si
   imputano con la media: si usa un flag o una categoria dedicata.
 
+### 6.1 Decisioni sulle variabili approvate il 2026-12-10
+
+Approvate dopo l'EDA (`reports/eda_summary.md`), che ha usato il target solo sul train, e **prima di
+stimare qualunque modello**.
+
+**Escluse dalle feature** (le colonne restano nei dati):
+- E1: costanti o vuote: `term`, `policy_code`, `disbursement_method`, `sec_app_*`, `revol_bal_joint`.
+- E2: campi delle richieste cointestate (`application_type`, `annual_inc_joint`, `dti_joint`,
+  `verification_status_joint`): i 239 prestiti `Joint App` sono tutti nel test. Restano nel
+  perimetro e sono valutati con i campi individuali.
+- E3: le 14 variabili introdotte a dicembre 2015, assenti in train e validation.
+- E4: `installment`, `installment_to_income` (deviazione D1, §10).
+- E5: `funded_amnt`, `funded_amnt_inv`: ridondanti con `loan_amnt` o legati alla domanda degli
+  investitori.
+- E6: `initial_list_status`: canale di funding, PSI 0,77, IV ≈ 0.
+- E7: `verification_status`: è una decisione del lender che riflette la sua valutazione del
+  rischio (il lender sceglie quali redditi verificare), quindi rientra nella regola sulle variabili
+  del lender (§5). Nel train i prestiti verificati sono più rischiosi (13,0% contro 12,0%): IV 0,0016.
+- E8: `num_tl_120dpd_2m`: IV ≈ 0, PSI 0,15 anche senza il blocco di missing.
+- E9: `addr_state`: IV 0,015 < 0,02. Esclusa come feature da entrambi i modelli, ma **la colonna
+  resta nei dati** (servirà per il join con i dati macro per stato).
+- Le colonne grezze sostituite da feature derivate: `fico_range_low`, `fico_range_high`
+  (→ `fico_mid`), `earliest_cr_line` (→ `credit_history_months`), `emp_length` (→ `emp_length_years`).
+
+**Le 37 variabili del bureau introdotte nel 2012 (B1, scelta definitiva del modello principale).**
+Si usa il train 2007–2013 completo. Se un valore manca e il prestito è stato emesso prima del mese
+di disponibilità della variabile (2012-04, 2012-06, 2012-08, 2012-09 o 2012-11, dalla tabella
+`reports/tables/eda_missing_availability.md`), il missing è codificato come **"non raccolto"**,
+distinto dal missing strutturale o vero:
+- scorecard: codice speciale di `optbinning`, con un bin proprio;
+- LightGBM: valore mancante più un flag `not_collected_<mese>` per ciascun mese di disponibilità.
+
+**Trasformazioni:**
+- T1: `home_ownership` OTHER/NONE/ANY → OTHER.
+- T2: `purpose` `educational`, `renewable_energy`, `wedding` → `other`.
+- T3: `emp_length` in anni più un flag `emp_length_missing`; il raggruppamento in classi è lasciato
+  al binning.
+- T4: `dti` ≥ 999 → mancante (valore sentinella).
+- T5: rapporti sul reddito mancanti se `annual_inc` ≤ 0.
+- T6: flag di missing strutturale `<col>_missing` per `mths_since_*`, `mo_sin_*`, `bc_util`,
+  `bc_open_to_buy`, `percent_bc_gt_75` (vale 1 solo per i missing raccolti, non per quelli "non
+  raccolti").
+
 ## 7. Modelli
 
 | # | Modello | Specifica |
 |---|---|---|
 | 1 | Benchmark | PD media osservata per `sub_grade` sul train |
 | 2 | Scorecard | binning ottimale + WoE (`optbinning`); selezione con IV > 0,02 e \|ρ\| < 0,7; regressione logistica; segni dei coefficienti coerenti col significato economico; scala a 600 punti a odds 50:1 (good:bad), PDO = 20 |
-| 3 | LightGBM | early stopping sulla validation; vincoli di monotonia: `fico_mid` (−), `dti` (+), `loan_to_income` (+), `installment_to_income` (+), `revol_util` (+), `inq_last_6mths` (+) |
+| 3 | LightGBM | early stopping sulla validation; vincoli di monotonia: `fico_mid` (−), `dti` (+), `loan_to_income` (+), ~~`installment_to_income` (+)~~ (rimossa, D1), `revol_util` (+), `inq_last_6mths` (+) |
 | 4 | Calibrazione | isotonic o Platt stimata sulla validation; confronto delle curve prima e dopo |
 | 5 | Spiegabilità | SHAP sul LightGBM: importanza globale + 3 esempi individuali |
 
-**Modello principale:** _da dichiarare al termine del milestone 4, sulla base della sola
-validation, prima di aprire il test._
+### 7.1 Regole fissate il 2026-12-10, prima del training
 
-**Risultati:**
-- variabili selezionate dalla scorecard: _da compilare_
-- iperparametri e numero di iterazioni del LightGBM: _da compilare_
-- metodo di calibrazione scelto: _da compilare_
+- **Tuning del LightGBM:** griglia `num_leaves` ∈ {15, 31, 63} × `min_child_samples` ∈ {200, 1000};
+  `learning_rate` 0,03; early stopping dopo 100 round senza miglioramento dell'AUC sulla validation.
+  Si sceglie la combinazione con l'AUC di validation più alta.
+- **Scorecard, segni:** l'IV e il trend di ogni variabile vengono dal binning ottimale sul train.
+  - Una variabile con direzione economica attesa (elenco in `config.EXPECTED_DIRECTION`) il cui
+    trend osservato sul train è opposto viene esclusa prima della logistica.
+  - Dopo la stima, le variabili con un coefficiente di segno sbagliato vengono rimosse una alla volta
+    (prima la violazione più grande) e la logistica viene stimata di nuovo.
+- **Calibrazione:** scorecard e LightGBM vengono entrambi calibrati sulla validation 2014. Per
+  ciascun modello si sceglie tra isotonic e Platt in base al Brier medio di una cross-validation a 5
+  fold sulla validation (seed 42); il metodo scelto viene poi stimato su tutta la validation.
+- **Scelta del modello principale:** tra scorecard e LightGBM, quello con il Gini più alto sulla
+  validation (PD non calibrata; la calibrazione non cambia l'ordinamento). Se la differenza è
+  inferiore a 0,01 si sceglie la scorecard, più interpretabile. Il risultato di B2 non entra in
+  questa scelta.
+
+**Modello principale (dichiarato il 2026-12-10, al termine del milestone 4, prima di aprire il
+test): LightGBM, calibrato con isotonic sulla validation.** Il Gini sulla validation della PD non
+calibrata è 0,370 per il LightGBM e 0,326 per la scorecard; la differenza (0,044) supera la soglia
+di 0,01 del §7.1. Il risultato di B2 non è entrato nella scelta. La scorecard resta come modello
+interpretabile di confronto.
+
+**Risultati** (milestone 4, solo train e validation):
+- **Variabili selezionate dalla scorecard** (17 su 60 candidate; tabelle
+  `reports/tables/m4_scorecard_*.md`): `fico_mid`, `annual_inc`, `bc_open_to_buy`,
+  `tot_hi_cred_lim`, `loan_to_income`, `acc_open_past_24mths`, `dti`, `revol_util`, `mort_acc`,
+  `percent_bc_gt_75`, `num_tl_op_past_12m`, `inq_last_6mths`, `mths_since_recent_bc`,
+  `mths_since_recent_inq`, `home_ownership`, `purpose`, `mo_sin_old_rev_tl_op`.
+  - Escluse 36 per IV ≤ 0,02 e 5 per correlazione (`total_bc_limit`, `avg_cur_bal`, `tot_cur_bal`,
+    `bc_util`, `mo_sin_rcnt_tl`).
+  - Escluse 2 per segno sbagliato del coefficiente: `total_rev_hi_lim` (+0,212) e
+    `mo_sin_rcnt_rev_tl_op` (+0,101).
+  - Nessuna esclusa per trend contrario al significato economico.
+  - Tutte le 17 selezionate hanno coefficiente negativo sul WoE e trend coerente con la direzione
+    attesa. `mort_acc` (p = 0,15) e `percent_bc_gt_75` (p = 0,046) sono deboli.
+- **LightGBM:** `num_leaves` 15 e `min_child_samples` 1000, scelti sulla griglia di 6 punti
+  (AUC di validation 0,6850). `learning_rate` 0,03, `subsample` 0,8, `colsample_bytree` 0,8,
+  `reg_lambda` 1; 801 iterazioni (early stopping); 80 feature, compresi i flag B1 e di missing.
+- **Metodo di calibrazione** (Brier medio in CV a 5 fold sulla validation):
+  - scorecard: Platt (sigmoid). Brier praticamente identico per raw, isotonic e Platt (0,1137).
+  - LightGBM: isotonic. Brier 0,112328, contro 0,112334 per Platt e 0,112416 per la PD non
+    calibrata: differenze minime.
 
 ## 8. Metriche
 
@@ -181,7 +261,17 @@ validation, prima di aprire il test._
 - **Incertezza:** intervalli di confidenza bootstrap (1.000 ricampionamenti) per AUC e Gini sul test.
 
 **Risultati:**
-- metriche train / validation: _da compilare_
+- **Metriche train / validation** (milestone 4; tabella completa in
+  `reports/tables/m4_metrics_train_validation.md`):
+
+  | Modello | Gini train | Gini validation | KS validation | Brier validation |
+  |---|---:|---:|---:|---:|
+  | Benchmark `sub_grade` | 0,277 | 0,318 | 0,237 | 0,1143 |
+  | Scorecard (calibrata) | 0,332 | 0,326 | 0,235 | 0,1137 |
+  | LightGBM non calibrato | 0,461 | 0,370 | 0,270 | 0,1124 |
+  | LightGBM calibrato (principale) | 0,461 | 0,371 | 0,270 | 0,1122 |
+
+  Le metriche di calibrazione sulla validation sono in-sample: il calibratore è stimato lì.
 - metriche test: _da compilare_
 - PSI: _da compilare_
 
@@ -194,4 +284,46 @@ bootstrap al 95% della differenza (1.000 ricampionamenti) che **non include 0**.
 
 ## 10. Deviazioni dalla pre-registrazione
 
-_Nessuna al momento. Ogni deviazione va annotata qui con data, motivazione e impatto atteso._
+Ogni deviazione è annotata con data, motivazione e impatto atteso.
+
+### D1 — Esclusione di `installment` e `installment_to_income` (E4), 2026-12-10
+
+- **Cosa cambia:** il §6 prevedeva `installment_to_income` tra le feature derivate e il §7 un
+  vincolo di monotonia su di essa. Entrambe le cose vengono eliminate, insieme alla variabile grezza
+  `installment`.
+- **Motivazione:** con durata fissa a 36 mesi la rata dipende solo da importo e tasso.
+  `installment / loan_amnt` ha una correlazione di Spearman di 0,997 con `int_rate` (train). Usare la
+  rata porterebbe nel modello il pricing del lender, contro la regola del §5 (score indipendente dal
+  lender). L'informazione di accessibilità del debito resta in `loan_to_income` e in `dti`.
+- **Impatto atteso:** Gini potenzialmente un po' più basso (IV 0,064 contro 0,044 di
+  `loan_to_income`), in cambio di un confronto con il benchmark `sub_grade` non contaminato.
+- **Quando:** decisa dopo l'EDA sul solo train, prima di stimare qualunque modello.
+
+### D2 — Analisi di sensitività B2 su una finestra di train diversa, 2026-12-10
+
+- **Cosa cambia:** oltre al modello principale (B1, train 2007–2013), scorecard e LightGBM vengono
+  stimati anche sui soli prestiti del train emessi **dal 2012-09**, quando tutte le variabili del
+  bureau introdotte nel 2012 sono disponibili (120.683 righe). Il train di B2 differisce da quello
+  pre-registrato al §3.
+- **Uso:** solo come analisi di sensitività, valutata **solo sulla validation** e riportata nel
+  rapporto di validazione. Per B2 si riusano gli iperparametri scelti per B1, senza un nuovo tuning.
+  **B2 non può sostituire B1** qualunque sia il risultato. I modelli B2 non vengono mai valutati sul
+  test; sul test si valutano solo i modelli B1 (benchmark, scorecard e LightGBM principale).
+- **Motivazione:** misurare quanto la codifica "non raccolto" di B1 costi o renda rispetto a un
+  campione con variabili complete.
+- **Impatto atteso:** nessuno sul modello principale.
+
+## 11. Cronologia
+
+Questa sezione dichiara quando le diverse parti del documento sono state scritte e committate, così
+da non attribuire al repository una cronologia diversa da quella reale.
+
+| Data | Evento |
+|---|---|
+| 2026-12-10 | Commit del Milestone 1: perimetro, target, split, variabili vietate, modelli, metriche e criterio di successo (§1–§9). |
+| 2026-12-10 | Commit del Milestone 2: conteggi di ingestione, tasso di default per anno, note sul drift e sul doppio uso della validation (§1–§3). |
+| 2026-12-10 | Commit del Milestone 3 (EDA). |
+| 2026-12-10 | Scritte nel file, **prima di stimare qualunque modello**: le decisioni post-EDA (§6.1), le regole di tuning, calibrazione e scelta del modello principale (§7.1) e le deviazioni D1–D2 (§10). |
+| 2026-12-10 | Training del Milestone 4 (solo train e validation). Aggiunti al file i risultati del §7 e le metriche train/validation del §8; dichiarato il modello principale. |
+| 2026-12-10 | Commit del Milestone 4, che contiene **insieme** le regole, le deviazioni e i risultati: le regole e le deviazioni del §6.1, §7.1 e §10 sono quindi state committate **dopo** il training, nello stesso giorno. Il repository non prova da solo che siano state scritte prima: lo dichiaro qui. |
+| 2026-12-10 | Prima del freeze: riformulata la frase di D2 sui modelli valutati sul test ("solo il modello principale" → "solo i modelli B1; mai i modelli B2"), per renderla coerente con il §8, che prevede metriche sul test per tutti i modelli. Nessun dato di test era stato calcolato. |

@@ -8,6 +8,17 @@ benchmark needs ``sub_grade``; the modelling code excludes them.
 
 Missing values with a meaning (e.g. ``mths_since_*`` = event never happened)
 are not imputed: a ``<col>_missing`` flag is added instead.
+
+Decisions approved after the EDA (PREREGISTRATION.md, section 6.1):
+
+* T1/T2/T4 (``clean_values``): rare ``home_ownership`` and ``purpose`` levels
+  folded, ``dti`` sentinel 999 set to missing;
+* B1 (``add_not_collected_flags``): bureau variables introduced in 2012 are
+  "not collected" on loans issued before ``config.COLLECTION_START``; one
+  ``not_collected_<YYYYMM>`` flag per start month, and the structural
+  ``<col>_missing`` flags only mark missing values that were collected;
+* the exclusions E1-E9 are applied when the model features are selected
+  (``evaluate.model_feature_columns``): the columns stay in the data.
 """
 
 from __future__ import annotations
@@ -19,16 +30,25 @@ import numpy as np
 import pandas as pd
 
 from pd_model.config import (
+    COLLECTION_START,
+    DATE_COL,
+    DTI_SENTINEL,
     FEATURES_PARQUET,
+    HOME_OWNERSHIP_OTHER,
     ID_TEXT_COLUMNS,
     LEAKAGE_COLUMNS,
     LEAKAGE_PREFIXES,
+    MISSING_FLAG_SUFFIX,
+    NOT_COLLECTED_PREFIX,
     PERIMETER_PARQUET,
+    PURPOSE_TO_OTHER,
+    STRUCTURAL_MISSING_COLUMNS,
+    STRUCTURAL_MISSING_PREFIXES,
     TARGET,
 )
 from pd_model.data import parse_issue_date, parse_month_year
 
-MISSING_FLAG_PREFIXES: tuple[str, ...] = ("mths_since_", "mo_sin_")
+MISSING_FLAG_PREFIXES: tuple[str, ...] = STRUCTURAL_MISSING_PREFIXES
 
 
 # --------------------------------------------------------------------------
@@ -95,6 +115,26 @@ def months_between(start: pd.Series, end: pd.Series) -> pd.Series:
     return months.astype("float64")
 
 
+def clean_values(df: pd.DataFrame) -> pd.DataFrame:
+    """Transformations T1, T2, T4.
+
+    - ``home_ownership``: OTHER / NONE / ANY -> OTHER;
+    - ``purpose``: ``config.PURPOSE_TO_OTHER`` -> ``other``;
+    - ``dti`` >= ``DTI_SENTINEL`` (999) -> missing.
+    """
+    out = df.copy()
+    if "home_ownership" in out.columns:
+        home = out["home_ownership"].astype("string").str.strip().str.upper()
+        out["home_ownership"] = home.where(~home.isin(HOME_OWNERSHIP_OTHER), "OTHER")
+    if "purpose" in out.columns:
+        purpose = out["purpose"].astype("string").str.strip()
+        out["purpose"] = purpose.where(~purpose.isin(PURPOSE_TO_OTHER), "other")
+    if "dti" in out.columns:
+        dti = pd.to_numeric(out["dti"], errors="coerce").astype("float64")
+        out["dti"] = dti.where(dti < DTI_SENTINEL)
+    return out
+
+
 # --------------------------------------------------------------------------
 # Derived features
 # --------------------------------------------------------------------------
@@ -131,26 +171,75 @@ def add_derived_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def not_collected_flag(start: str) -> str:
+    """Name of the flag of loans issued before ``start`` (e.g. ``not_collected_201209``)."""
+    return f"{NOT_COLLECTED_PREFIX}{start[:7].replace('-', '')}"
+
+
+def not_collected_mask(df: pd.DataFrame, column: str) -> pd.Series:
+    """True where ``column`` is missing because it was not yet collected (B1).
+
+    Requires the issue date; columns without a collection start are never
+    "not collected".
+    """
+    start = COLLECTION_START.get(column)
+    if start is None or DATE_COL not in df.columns:
+        return pd.Series(False, index=df.index)
+    issued = parse_issue_date(df[DATE_COL])
+    return df[column].isna() & (issued < pd.Timestamp(start))
+
+
+def add_not_collected_flags(df: pd.DataFrame) -> pd.DataFrame:
+    """One int8 flag per collection start month: loan issued before that month (B1).
+
+    The flags exist in every split (all zeros from 2013 on) so that the schema
+    is stable.
+    """
+    if DATE_COL not in df.columns:
+        return df.copy()
+    issued = parse_issue_date(df[DATE_COL])
+    flags = {
+        not_collected_flag(start): (issued < pd.Timestamp(start)).astype("int8")
+        for start in sorted(set(COLLECTION_START.values()))
+    }
+    return df.assign(**flags)
+
+
+def _has_structural_missing(column: str) -> bool:
+    return (
+        column.startswith(STRUCTURAL_MISSING_PREFIXES) or column in STRUCTURAL_MISSING_COLUMNS
+    ) and not column.endswith(MISSING_FLAG_SUFFIX)
+
+
 def add_missing_flags(
     df: pd.DataFrame, prefixes: tuple[str, ...] = MISSING_FLAG_PREFIXES
 ) -> pd.DataFrame:
     """Add ``<col>_missing`` int8 flags for columns whose missingness has a meaning.
 
-    Flags are created for every column with one of ``prefixes`` (even when no
-    value is missing in this frame) so that all splits share the same schema.
+    Flags are created for every column with one of ``prefixes`` or listed in
+    ``config.STRUCTURAL_MISSING_COLUMNS`` (even when no value is missing in
+    this frame) so that all splits share the same schema. A value missing
+    because it was not yet collected (B1) is not flagged as structural.
     Values are left untouched: no imputation.
     """
     targets = [
-        c for c in df.columns if c.startswith(prefixes) and not c.endswith("_missing")
+        c for c in df.columns
+        if (c.startswith(prefixes) or _has_structural_missing(c))
+        and not c.endswith(MISSING_FLAG_SUFFIX)
     ]
-    flags = {f"{c}_missing": df[c].isna().astype("int8") for c in targets}
+    flags = {
+        f"{c}{MISSING_FLAG_SUFFIX}": (df[c].isna() & ~not_collected_mask(df, c)).astype("int8")
+        for c in targets
+    }
     return df.assign(**flags) if flags else df.copy()
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Full feature pipeline: leakage removal, derived features, missing flags."""
+    """Full pipeline: leakage removal, cleaning, derived features, B1 and missing flags."""
     out = drop_leakage(df)
+    out = clean_values(out)
     out = add_derived_features(out)
+    out = add_not_collected_flags(out)
     out = add_missing_flags(out)
     if "earliest_cr_line" in out.columns:
         out = out.drop(columns="earliest_cr_line")

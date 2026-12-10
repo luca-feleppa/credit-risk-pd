@@ -68,4 +68,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Import from the package so that pickled classes live in pd_model.benchmark, not __main__.
+    from pd_model.benchmark import main as _main
+
+    _main()

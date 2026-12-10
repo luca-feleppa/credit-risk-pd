@@ -15,6 +15,7 @@ train:
 	uv run python -m pd_model.benchmark
 	uv run python -m pd_model.scorecard
 	uv run python -m pd_model.gbm
+	uv run python -m pd_model.sensitivity
 
 evaluate:
 	uv run python -m pd_model.evaluate

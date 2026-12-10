@@ -157,13 +157,118 @@ RAW_STR_DTYPES: dict[str, str] = {
     "settlement_date": "string",
 }
 
+# --------------------------------------------------------------------------
+# Feature decisions approved after the EDA (PREREGISTRATION.md, section 6.1)
+# --------------------------------------------------------------------------
+# Variables introduced in December 2015: absent from train and validation (E3).
+DEC2015_COLUMNS: tuple[str, ...] = (
+    "open_acc_6m", "open_act_il", "open_il_12m", "open_il_24m", "mths_since_rcnt_il",
+    "total_bal_il", "il_util", "open_rv_12m", "open_rv_24m", "max_bal_bc", "all_util",
+    "inq_fi", "total_cu_tl", "inq_last_12m",
+)  # fmt: skip
+
+# Raw columns replaced by derived features (their derived missing flags are kept).
+REPLACED_RAW_COLUMNS: tuple[str, ...] = (
+    "fico_range_low", "fico_range_high", "earliest_cr_line", "emp_length",
+)  # fmt: skip
+
+# Never used as model features; the columns stay in the data (addr_state is
+# needed later for the join with state-level macro data).
+EXCLUDED_FEATURES: tuple[str, ...] = (
+    # E1 constant or empty
+    "term", "policy_code", "disbursement_method", "revol_bal_joint",
+    # E2 joint applications (all in the test year)
+    "application_type", "annual_inc_joint", "dti_joint", "verification_status_joint",
+    # E3 introduced in December 2015
+    *DEC2015_COLUMNS,
+    # E4 proxies of the lender's interest rate (deviation D1)
+    "installment", "installment_to_income",
+    # E5 redundant with loan_amnt / investor demand
+    "funded_amnt", "funded_amnt_inv",
+    # E6 funding channel, E7 lender decision, E8 no signal, E9 low IV
+    "initial_list_status", "verification_status", "num_tl_120dpd_2m", "addr_state",
+    # raw columns replaced by derived features
+    *REPLACED_RAW_COLUMNS,
+)  # fmt: skip
+EXCLUDED_FEATURE_PREFIXES: tuple[str, ...] = ("sec_app_",)
+
+# B1: month from which each bureau variable introduced in 2012 is collected
+# (first month with a steady missing share; reports/tables/eda_missing_availability.md).
+# A missing value on a loan issued before that month is "not collected".
+COLLECTION_START: dict[str, str] = {
+    **dict.fromkeys(
+        ("acc_open_past_24mths", "bc_open_to_buy", "bc_util", "mort_acc",
+         "mths_since_recent_bc", "mths_since_recent_inq", "percent_bc_gt_75",
+         "total_bal_ex_mort", "total_bc_limit"),
+        "2012-04-01",
+    ),
+    **dict.fromkeys(("num_bc_sats", "num_sats"), "2012-06-01"),
+    "mths_since_recent_revol_delinq": "2012-08-01",
+    **dict.fromkeys(
+        ("avg_cur_bal", "mo_sin_old_il_acct", "mo_sin_old_rev_tl_op", "mo_sin_rcnt_rev_tl_op",
+         "mo_sin_rcnt_tl", "mths_since_recent_bc_dlq", "num_accts_ever_120_pd",
+         "num_actv_bc_tl", "num_actv_rev_tl", "num_bc_tl", "num_il_tl", "num_op_rev_tl",
+         "num_rev_accts", "num_rev_tl_bal_gt_0", "num_tl_120dpd_2m", "num_tl_30dpd",
+         "num_tl_90g_dpd_24m", "num_tl_op_past_12m", "pct_tl_nvr_dlq", "tot_coll_amt",
+         "tot_cur_bal", "tot_hi_cred_lim", "total_il_high_credit_limit", "total_rev_hi_lim"),
+        "2012-09-01",
+    ),
+    "mths_since_last_major_derog": "2012-11-01",
+}  # fmt: skip
+NOT_COLLECTED_PREFIX: str = "not_collected_"
+# Special code used by the scorecard for "not collected" (outside every valid range).
+NOT_COLLECTED_CODE: float = -999.0
+
+# Structural missing values ("event never happened / no such account"): flagged, never imputed.
+STRUCTURAL_MISSING_PREFIXES: tuple[str, ...] = ("mths_since_", "mo_sin_")
+STRUCTURAL_MISSING_COLUMNS: tuple[str, ...] = ("bc_util", "bc_open_to_buy", "percent_bc_gt_75")
+MISSING_FLAG_SUFFIX: str = "_missing"
+
+# Transformations T1, T2, T4.
+HOME_OWNERSHIP_OTHER: tuple[str, ...] = ("OTHER", "NONE", "ANY")
+PURPOSE_TO_OTHER: tuple[str, ...] = ("educational", "renewable_energy", "wedding")
+DTI_SENTINEL: float = 999.0
+
+# B2 sensitivity (deviation D2): train restricted to loans issued from this date.
+B2_TRAIN_START: str = "2012-09-01"
+
+# Expected economic direction of each variable (+1: risk increases with the
+# value, -1: risk decreases). A scorecard variable whose observed binning trend
+# contradicts it is dropped (PREREGISTRATION.md, section 7.1).
+EXPECTED_DIRECTION: dict[str, int] = {
+    "fico_mid": -1, "annual_inc": -1, "loan_to_income": 1, "dti": 1, "revol_util": 1,
+    "inq_last_6mths": 1, "credit_history_months": -1, "emp_length_years": -1,
+    "delinq_2yrs": 1, "pub_rec": 1, "pub_rec_bankruptcies": 1, "tax_liens": 1,
+    "collections_12_mths_ex_med": 1, "chargeoff_within_12_mths": 1, "acc_now_delinq": 1,
+    "mths_since_last_delinq": -1, "mths_since_last_record": -1,
+    "mths_since_last_major_derog": -1, "mths_since_recent_revol_delinq": -1,
+    "mths_since_recent_bc_dlq": -1, "mths_since_recent_inq": -1, "mths_since_recent_bc": -1,
+    "mo_sin_rcnt_tl": -1, "mo_sin_rcnt_rev_tl_op": -1, "mo_sin_old_rev_tl_op": -1,
+    "mo_sin_old_il_acct": -1, "bc_open_to_buy": -1, "total_bc_limit": -1,
+    "tot_hi_cred_lim": -1, "total_rev_hi_lim": -1, "avg_cur_bal": -1, "tot_cur_bal": -1,
+    "mort_acc": -1, "bc_util": 1, "percent_bc_gt_75": 1, "acc_open_past_24mths": 1,
+    "num_tl_op_past_12m": 1, "pct_tl_nvr_dlq": -1, "num_accts_ever_120_pd": 1,
+    "num_tl_90g_dpd_24m": 1, "num_tl_30dpd": 1, "tot_coll_amt": 1,
+}  # fmt: skip
+
+# LightGBM tuning grid on the validation set (PREREGISTRATION.md, section 7.1).
+GBM_GRID: dict[str, tuple] = {"num_leaves": (15, 31, 63), "min_child_samples": (200, 1000)}
+GBM_LEARNING_RATE: float = 0.03
+GBM_EARLY_STOPPING: int = 100
+
+# Calibration method chosen by 5-fold CV Brier on the validation set.
+CALIBRATION_METHODS: tuple[str, ...] = ("isotonic", "sigmoid")
+CALIBRATION_CV_FOLDS: int = 5
+
+# Main model: higher validation Gini; scorecard if the gap is below this.
+MAIN_MODEL_TIE: float = 0.01
+
 # Features with monotone economic meaning (sign: +1 risk increases with the
 # value, -1 risk decreases). Used by the LightGBM monotone constraints.
 MONOTONE_CONSTRAINTS: dict[str, int] = {
     "fico_mid": -1,
     "dti": 1,
     "loan_to_income": 1,
-    "installment_to_income": 1,
     "revol_util": 1,
     "inq_last_6mths": 1,
 }
