@@ -39,8 +39,14 @@ Il prodotto finale è un **rapporto di validazione**
 
 ## 2. Dati e perimetro
 
-**Fonte:** Kaggle, dataset *Lending Club Loan Data* (`wordsforthewise/lending-club`), file
+**Fonte:** dati dei prestiti di **Lending Club**, piattaforma statunitense di prestiti
+peer-to-peer, nella raccolta pubblicata su **Kaggle** come dataset *Lending Club Loan Data*
+(<https://www.kaggle.com/datasets/wordsforthewise/lending-club>), file
 `accepted_2007_to_2018Q4.csv.gz` (snapshot 2018Q4, ~1,6 GB decompresso).
+
+> **I dati non sono inclusi nel repository.** Vanno scaricati da Kaggle (istruzioni sotto),
+> accettandone i termini d'uso. Nel repository ci sono solo codice, test, figure e tabelle
+> aggregate: nessun dato a livello di singolo prestito.
 
 **Download.** Serve un account Kaggle. Due modi:
 
@@ -240,6 +246,7 @@ pre-registrazione non sarebbe più quella del repository.
 
 ```
 ├── README.md
+├── LICENSE
 ├── PREREGISTRATION.md       # ipotesi, deviazioni, cronologia e risultati
 ├── pyproject.toml
 ├── Makefile
@@ -254,3 +261,8 @@ pre-registrazione non sarebbe più quella del repository.
     ├── prereg_freeze.json   # hash dei modelli valutati sul test
     └── validation_report.md
 ```
+
+## Licenza
+
+Codice e documentazione sono rilasciati con licenza [MIT](LICENSE). La licenza non copre i dati di
+Lending Club, che restano soggetti ai termini della fonte e non sono redistribuiti qui.

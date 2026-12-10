@@ -278,11 +278,15 @@ politica di credito):
 
 - **Effetto sul portafoglio:** a parità di prestiti rifiutati, il LightGBM evita 487 default in
   più al 10% e 728 al 20%: 0,2–0,3 punti di default in meno.
-- **Valore economico, non stimato:**
-  - dipende dalla LGD, che qui non è stimata;
-  - dipende dal margine perso sui buoni prestiti rifiutati;
-  - va confrontato con il costo di sviluppo, monitoraggio e spiegazione di un modello più
-    complesso.
+- **Questa tabella non misura il valore economico.** Conta i default, non i soldi: per
+  tradurla in perdite evitate e ricavi persi servono due grandezze che il progetto non stima.
+  - La **LGD** dei prestiti rifiutati: quanto si sarebbe perso sui default evitati.
+  - Gli **interessi persi** sui prestiti buoni rifiutati: a parità di quota rifiutata, ogni
+    score rifiuta anche migliaia di prestiti che sarebbero stati rimborsati.
+
+  Una valutazione economica richiede LGD ed EAD e una curva di profitto (§7, Lavori futuri).
+- **Costi del modello:** l'eventuale guadagno va confrontato con il costo di sviluppo,
+  monitoraggio e spiegazione di un modello più complesso.
 - **Uso più promettente:** la selezione **dentro** il grade, a parità di tasso, per un investitore
   che compra prestiti già prezzati. Qui il Gini intra-grade di 0,18–0,30 è un vantaggio
   concreto.
@@ -325,14 +329,27 @@ aver visto il test (`reports/figures/m5_default_rate_by_vintage.png`).
 ![PD media prevista e tasso osservato per vintage](figures/m5_default_rate_by_vintage.png)
 
 **Come verrebbe gestita in banca (discussione; nulla di questo è applicato al modello).**
+- **Un'analogia, non un confronto diretto.** La PD di questo modello è **lifetime a 36 mesi**:
+  la probabilità che il prestito vada in default in qualunque momento della sua durata. Le PD
+  dei modelli IRB sono invece **a 12 mesi**. I livelli non sono confrontabili: se i default
+  fossero distribuiti in modo uniforme sui tre anni, una PD a 12 mesi sarebbe circa un terzo di
+  quella lifetime. Il ragionamento che segue applica alla PD lifetime la logica della
+  calibrazione IRB, ma resta un'analogia.
 - **Media di lungo periodo.** In un sistema IRB la PD di una classe di rating va ancorata al
   tasso di default medio di lungo periodo (*long-run average*, LRA), su una finestra che
   comprenda un ciclo economico rappresentativo (CRR art. 180; linee guida EBA sulla stima della
   PD). La calibrazione sul solo 2014 è invece una calibrazione su un anno.
-- **LRA sui dati di sviluppo.** Il tasso medio 2007–2014 è il 13,1% pesato per numero di
-  prestiti, il 13,3% come media semplice dei vintage. Due osservazioni:
-  - una ricalibrazione su questa LRA avrebbe **abbassato** la PD media (dal 13,7% al 13,1–13,3%)
-    e aumentato la sottostima sul 2015;
+- **LRA sui dati di sviluppo (vintage 2007–2014).** Si può calcolare in due modi:
+  - **media pesata per numero di prestiti: 13,1%.** Pesa quasi solo i vintage recenti: 2013 e
+    2014 da soli sono il 78% dei prestiti;
+  - **media semplice dei tassi per vintage: 13,3%.** I tassi annuali sono 17,9%, 15,8%, 12,6%,
+    9,9%, 10,6%, 13,6%, 12,3% e 13,7% (2007–2014). È più vicina alla prassi regolamentare, che
+    calcola la LRA come media dei tassi di default annuali, così che ogni anno del ciclo conti
+    allo stesso modo indipendentemente dal volume erogato.
+
+  Due osservazioni:
+  - una ricalibrazione su questa LRA, con l'una o l'altra media, avrebbe **abbassato** la PD
+    media (dal 13,7% al 13,1–13,3%) e aumentato la sottostima sul 2015;
   - la finestra non contiene un ciclo completo osservato bene: i vintage 2007–2008 della crisi
     sono solo 1.813 prestiti.
 - **Margin of Conservatism (MoC).** La differenza tra la stima centrale e un livello prudente si
