@@ -308,3 +308,38 @@ FROZEN_ARTIFACTS: tuple[Path, ...] = (
 )
 # Written by the final evaluation; its presence blocks a second run on the test set.
 FINAL_MARKER: Path = MODELS_DIR / "final_evaluation_done.json"
+
+# --------------------------------------------------------------------------
+# Part 2, stage A (PREREGISTRATION_v2.md, section 4 and addendum A)
+# --------------------------------------------------------------------------
+P2_MODELS_DIR: Path = MODELS_DIR / "p2"
+
+# Expected sign of the state macro variables (section 3.3), used as LightGBM
+# monotone constraints; the deviations of addendum A.4 keep the same sign.
+MACRO_MONOTONE_CONSTRAINTS: dict[str, int] = {
+    "state_ur": 1, "state_ur_chg12": 1, "state_hpi_yoy": -1,
+    "state_ur_dev": 1, "state_ur_chg12_dev": 1, "state_hpi_yoy_dev": -1,
+}  # fmt: skip
+
+# Discard rule (addendum A.3): estimated training time above this -> remedies, then discard.
+TIME_BUDGET_HOURS: float = 8.0
+
+# Neural networks (section 4.3, addendum A.5).
+NN_BATCH_SIZE: int = 1024
+NN_PREDICT_BATCH: int = 8192
+NN_QUANTILES: int = 1000
+TABM_K: int = 32
+TABM_GRID: dict[str, tuple] = {"n_blocks": (2, 3), "d_block": (256, 512)}
+TABM_LR: float = 1e-3
+TABM_WEIGHT_DECAY: float = 1e-4
+TABM_MAX_EPOCHS: int = 100
+TABM_PATIENCE: int = 10
+FTT_MAX_EPOCHS: int = 50
+FTT_PATIENCE: int = 5
+
+# TabPFN (section 4.4, addendum A.5).
+TABPFN_CONTEXT: int = 10_000
+TABPFN_EVAL: int = 50_000
+TABPFN_EVAL_FALLBACK: int = 20_000
+TABPFN_TRAIN_EVAL: int = 10_000
+TABPFN_PILOT: int = 1_000

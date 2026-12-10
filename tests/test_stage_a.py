@@ -1,0 +1,158 @@
+"""Stage A building blocks on synthetic data: preprocessing, networks, samples, deviations."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from pd_model import config, foundation, macro, neural, stage_a
+
+
+@pytest.fixture
+def frame() -> pd.DataFrame:
+    rng = np.random.default_rng(config.SEED)
+    n = 600
+    x = rng.normal(size=n)
+    df = pd.DataFrame({
+        "income": np.exp(rng.normal(10, 1, n)),
+        "score": x,
+        "util": np.where(rng.random(n) < 0.2, np.nan, rng.random(n)),
+        "flag_missing": rng.integers(0, 2, n).astype("int8"),
+        "home": pd.Series(rng.choice(["RENT", "OWN", "MORTGAGE"], n), dtype="string"),
+    })
+    df["y"] = (rng.random(n) < 1 / (1 + np.exp(-(2 * x - 1.5)))).astype(int)
+    return df
+
+
+# --------------------------------------------------------------------------
+# Preprocessing
+# --------------------------------------------------------------------------
+def test_preprocessor_roles_and_shapes(frame):
+    X = frame.drop(columns="y")
+    pre = neural.TabularPreprocessor.fit(X)
+    assert pre.numeric == ["income", "score", "util"]
+    assert pre.binary == ["flag_missing"]
+    assert pre.categorical == ["home"] and pre.cardinalities == [4]
+    x_num, x_cat = pre.transform(X)
+    assert x_num.shape == (len(X), 4) and x_num.dtype == np.float32
+    assert not np.isnan(x_num).any()  # missing -> 0 after the quantile transform
+    assert set(np.unique(x_num[:, 3])) <= {0.0, 1.0}  # binaries untouched
+    assert abs(float(np.median(x_num[:, 1]))) < 0.1  # quantile-normal numerics
+
+
+def test_preprocessor_maps_unseen_category_to_extra_code(frame):
+    X = frame.drop(columns="y")
+    pre = neural.TabularPreprocessor.fit(X)
+    new = X.head(2).copy()
+    new["home"] = pd.Series(["OTHER", None], dtype="string").to_numpy()
+    _, x_cat = pre.transform(new)
+    assert list(x_cat[:, 0]) == [3, 3]
+
+
+def test_preprocessor_uses_train_quantiles_only(frame):
+    X = frame.drop(columns="y")
+    pre = neural.TabularPreprocessor.fit(X)
+    shifted = X.copy()
+    shifted["score"] = shifted["score"] + 100  # far outside the train range
+    x_num, _ = pre.transform(shifted)
+    assert x_num[:, 1].min() > 4  # clipped at the top of the train distribution
+
+
+# --------------------------------------------------------------------------
+# Networks
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("spec", [
+    neural.NetSpec("tabm", {"n_blocks": 1, "d_block": 16}, max_epochs=3, patience=2),
+    neural.NetSpec("ftt", {}, max_epochs=2, patience=1),
+], ids=["tabm", "ftt"])
+def test_networks_train_and_predict_probabilities(frame, spec):
+    X, y = frame.drop(columns="y"), frame["y"]
+    pre = neural.TabularPreprocessor.fit(X)
+    data = neural.Arrays.make(pre, X, y)
+    fit = neural.fit_network(spec, pre, data, data, batch_size=128)
+    assert 1 <= fit.best_epoch <= fit.epochs_run <= spec.max_epochs
+    model = neural.NeuralPD(spec, list(X.columns), pre, fit.state_dict)
+    p = model.predict_proba(X)
+    assert p.shape == (len(X),) and ((p > 0) & (p < 1)).all()
+    np.testing.assert_allclose(p, model.predict_proba(X))  # deterministic in eval mode
+
+
+def test_tabm_learns_the_signal(frame):
+    X, y = frame.drop(columns="y"), frame["y"]
+    pre = neural.TabularPreprocessor.fit(X)
+    data = neural.Arrays.make(pre, X, y)
+    spec = neural.NetSpec("tabm", {"n_blocks": 1, "d_block": 32}, max_epochs=15, patience=15)
+    fit = neural.fit_network(spec, pre, data, data, batch_size=64)
+    assert fit.best_val_auc > 0.75
+
+
+def test_tabm_outputs_one_logit_per_member():
+    net = neural.TabMNet(3, [4], n_blocks=1, d_block=8, k=5)
+    out = net(torch.zeros(2, 3), torch.zeros(2, 1, dtype=torch.long))
+    assert out.shape == (2, 5)
+
+
+def test_grid_order_and_specs():
+    specs = neural.tabm_specs()
+    assert [s.label() for s in specs] == ["tabm_n_blocks2_d_block256", "tabm_n_blocks2_d_block512",
+                                          "tabm_n_blocks3_d_block256", "tabm_n_blocks3_d_block512"]
+    assert neural.ftt_specs()[0].max_epochs == config.FTT_MAX_EPOCHS
+    assert neural.tabm_specs(50)[0].max_epochs == 50
+
+
+# --------------------------------------------------------------------------
+# TabPFN samples and encoding (no model download in tests)
+# --------------------------------------------------------------------------
+def test_context_and_train_eval_are_disjoint_and_stratified():
+    rng = np.random.default_rng(0)
+    y = pd.Series((rng.random(50_000) < 0.13).astype(int))
+    context, evaluation = foundation.context_and_train_eval(y, n_context=5_000, n_eval=4_000)
+    assert len(context) == 5_000 and len(evaluation) == 4_000
+    assert not set(context) & set(evaluation)
+    assert abs(y.iloc[context].mean() - y.mean()) < 0.002
+    again, _ = foundation.context_and_train_eval(y, n_context=5_000, n_eval=4_000)
+    np.testing.assert_array_equal(context, again)
+
+
+def test_foundation_encoder(frame):
+    X = frame.drop(columns="y")
+    enc = foundation.FoundationEncoder.fit(X)
+    assert enc.categorical_indices == [4]
+    out = enc.transform(X.head(3))
+    assert out.shape == (3, 5) and np.isfinite(out[:, 4]).all()
+
+
+# --------------------------------------------------------------------------
+# Deviations from the cross-state mean (addendum A.4)
+# --------------------------------------------------------------------------
+def test_state_deviation_is_value_minus_unweighted_state_mean():
+    month = pd.Timestamp("2012-06-01")
+    state = pd.DataFrame({macro.ISSUE_MONTH: [month] * 3, macro.STATE: ["CA", "NY", "TX"],
+                          "state_ur": [10.0, 6.0, 5.0], "state_ur_chg12": [1.0, 0.0, -1.0],
+                          "state_hpi_yoy": [np.nan, 2.0, 4.0]})
+    means = stage_a.state_month_means(state)
+    loans = pd.DataFrame({config.DATE_COL: [month, month]})
+    cols = pd.DataFrame({"state_ur": [10.0, 10.0], "state_ur_chg12": [1.0, 1.0],
+                         "state_hpi_yoy": [np.nan, 4.0]})
+    out = stage_a.add_state_deviations(loans, cols, means)
+    assert out["state_ur_dev"].tolist() == [3.0, 3.0]  # mean of 10, 6, 5 = 7 (not loan-weighted)
+    assert np.isnan(out["state_hpi_yoy_dev"].iloc[0])
+    assert out["state_hpi_yoy_dev"].iloc[1] == 1.0  # mean over states with a value
+
+
+def test_macro_sets_never_include_addr_state():
+    for cols in stage_a.MACRO_SETS.values():
+        assert "addr_state" not in cols
+
+
+def test_stage_a_never_loads_the_test_set():
+    tree = ast.parse(inspect.getsource(stage_a))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "load_splits":
+            assert not any(k.arg == "include_test" for k in node.keywords)
+            assert not node.args

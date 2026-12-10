@@ -94,10 +94,14 @@ def prepare_features(
 
 
 def monotone_vector(features: list[str], categories: dict[str, list]) -> list[int]:
-    """Monotone constraint per feature from ``config.MONOTONE_CONSTRAINTS`` (0 = none)."""
-    return [
-        0 if c in categories else config.MONOTONE_CONSTRAINTS.get(c, 0) for c in features
-    ]
+    """Monotone constraint per feature (0 = none).
+
+    Signs come from ``config.MONOTONE_CONSTRAINTS`` (Part 1) and, for the state macro
+    variables of Part 2, ``config.MACRO_MONOTONE_CONSTRAINTS``; the Part 1 features do
+    not appear in the second dictionary, so the Part 1 model is unchanged.
+    """
+    signs = {**config.MONOTONE_CONSTRAINTS, **config.MACRO_MONOTONE_CONSTRAINTS}
+    return [0 if c in categories else signs.get(c, 0) for c in features]
 
 
 def fit_gbm(
