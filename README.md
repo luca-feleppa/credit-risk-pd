@@ -266,3 +266,18 @@ pre-registrazione non sarebbe più quella del repository.
 
 Codice e documentazione sono rilasciati con licenza [MIT](LICENSE). La licenza non copre i dati di
 Lending Club, che restano soggetti ai termini della fonte e non sono redistribuiti qui.
+
+### Componenti di terze parti (Parte 2)
+
+- **TabPFN-3.5 (Prior Labs).**
+  - Il codice del pacchetto `tabpfn` è rilasciato con licenza Apache 2.0.
+  - I pesi del modello sono distribuiti con la licenza **non commerciale**
+    [TABPFN-3.5 License v1.0](https://huggingface.co/Prior-Labs/tabpfn_3_5), che ammette ricerca,
+    valutazione e benchmarking.
+  - I pesi non sono inclusi in questo repository: ogni utente li scarica dopo aver accettato la
+    licenza con il proprio account Prior Labs.
+  - Qui TabPFN serve solo come benchmark di ricerca, non per decisioni di credito.
+- **TabM** (`tabm`) e **FT-Transformer** (`rtdl_revisiting_models`): licenza Apache 2.0.
+- **Dati macro:** FRED e ALFRED (Federal Reserve Bank of St. Louis) e Survey of Professional
+  Forecasters (Federal Reserve Bank of Philadelphia). Vengono scaricati da ciascun utente e non
+  sono redistribuiti.

@@ -376,10 +376,21 @@ _Nessuna al momento della redazione._
 
 ## 9. Risultati
 
-Pre-registrazione congelata al commit `feaf758982c791f23c52204e1d080ed3148e397a` (tag
-`prereg-v2-freeze`). I risultati seguenti sono successivi a quel commit.
+_Da compilare dopo i milestone P2-1 … P2-4._
 
-### 9.1 P2-1 — Dati macro
+---
+
+## Addendum A — 2026-12-10, scritto prima di qualsiasi training dello stadio A
+
+Il testo sopra questa riga è identico a quello congelato con il tag `prereg-v2-freeze` (commit
+`feaf758982c791f23c52204e1d080ed3148e397a`). Si verifica con
+`git diff prereg-v2-freeze -- PREREGISTRATION_v2.md`, che mostra solo questo addendum.
+
+Il commit di P2-1 (`881a708`) aveva scritto i risultati dei dati macro nel §9, modificando il
+segnaposto congelato "_Da compilare dopo i milestone P2-1 … P2-4._". Quel testo è stato
+ripristinato e i risultati sono stati spostati qui (§A.1). Il contenuto non cambia.
+
+### A.1 Risultati di P2-1 (dati macro, commit `881a708`)
 
 Dettagli in [reports/tables/p2_macro_coverage.md](reports/tables/p2_macro_coverage.md) e
 nella figura [p2_macro_national.png](reports/figures/p2_macro_national.png). Nessun dato sui
@@ -416,7 +427,8 @@ prestiti è stato usato oltre a mese di emissione e stato, per la copertura.
   serie si conferma non rivista, come assunto dalla regola 3 del §3.2.
 - **SPF:** l'errata della Philadelphia Fed non riporta correzioni a `UNEMP` per le indagini
   2006–2015. Sono state usate 35 indagini, dal 2007Q1 al 2015Q3.
-- **Osservazione per lo stadio B**, fatta sui soli dati macro:
+- **Nota per lo stadio B** (spostata qui dal §9, dove era stata scritta per errore
+  modificando il testo congelato), basata sui soli dati macro:
   - dopo il 2010 l'aspettativa SPF (tra −0,7 e −0,3 punti) e lo spread BAA (tra 2,2 e 3,4
     punti) variano poco;
   - la crescita del payroll sale lentamente, da circa 0 a circa +2,4%;
@@ -425,3 +437,113 @@ prestiti è stato usato oltre a mese di emissione e stato, per la copertura.
   Il backtest 2011–2014 avrà quindi poca variazione temporale da sfruttare. È un limite noto
   prima di stimare lo stadio B, non un risultato.
 - **Deviazioni:** nessuna.
+
+### A.2 Verifica delle versioni, prima del training
+
+Pacchetti installati il 2026-12-10, confrontati con il §4:
+
+| Componente | Pre-registrazione | Installato | Esito |
+|---|---|---|---|
+| `tabpfn` | 10.3.0 | 10.3.0 | coincide |
+| Checkpoint TabPFN | TabPFN-3.5, predefinito del pacchetto | TabPFN-3.5, `tabpfn-v3.5-20260909.safetensors` (predefinito di 10.3.0) | coincide |
+| Licenza dei pesi | TABPFN-3.5 License v1.0, non commerciale | idem, accettata dall'utente con il proprio account Prior Labs | coincide |
+| `tabm` | 0.0.3 | 0.0.3 | coincide |
+| `rtdl_revisiting_models` | 0.0.2 | 0.0.2 | coincide |
+| PyTorch | versione CPU | 2.15.0+cpu | coincide |
+
+- **Librerie della Parte 1** (pandas, numpy, scikit-learn, LightGBM, optbinning): nessuna
+  versione è cambiata nel lockfile; l'installazione ha solo aggiunto dipendenze nuove.
+- **Token:** il pacchetto lo legge dalla variabile d'ambiente `TABPFN_TOKEN`, impostata
+  dall'utente e mai scritta in file del progetto. Con `TABPFN_NO_BROWSER=1` non apre il login
+  nel browser.
+- **Rete:** nel codice di `tabpfn` 10.3.0 le chiamate di rete sono solo per l'autenticazione e
+  il download dei pesi; tra le dipendenze non ci sono pacchetti di telemetria. I dati dei
+  prestiti restano in locale.
+
+**Esito: nessuna differenza dalla pre-registrazione, quindi nessuna modifica.**
+
+### A.3 Regola di scarto per tutti i modelli dello stadio A
+
+Vale per A2, A2s (§A.4), A3, A4, A5, A6 e A7, e completa i §4.4 e §4.5 senza sostituirli.
+
+- **Soglia di tempo: 8 ore di training per modello**, griglia inclusa. La stima si fa prima del
+  training completo:
+  - reti neurali: durata della prima epoca della prima configurazione, moltiplicata per il
+    numero massimo di epoche e di configurazioni (§4.5);
+  - LightGBM: una prova ridotta, cioè un punto della griglia, moltiplicata per il numero di
+    punti;
+  - TabPFN non ha una fase di training: la soglia si applica all'inferenza, stimata con la
+    prova su 1.000 prestiti del §4.4.
+- **Soglia di memoria:** un modello si scarta se il processo esaurisce la memoria disponibile
+  (circa 20 GB di RAM) anche dopo aver ridotto il batch di inferenza.
+- **Rimedi prima dello scarto**, già pre-registrati:
+  - per le reti, si dimezzano le epoche massime (§4.5);
+  - per TabPFN, i campioni scendono da 50.000 a 20.000 (§4.4).
+- **Mai per i risultati.**
+  - Un modello si scarta **solo** per tempo o memoria.
+  - Le metriche delle prove di tempo non vengono guardate.
+  - Nessun modello si scarta o si ripete per le sue prestazioni.
+- **Rendicontazione:** ogni modello scartato è riportato nel README e nel rapporto di
+  validazione con il motivo e la stima di tempo o di memoria. I confronti che lo
+  riguardano sono indicati come "non eseguiti".
+- I tempi effettivi di training e inferenza vanno in `reports/tables/p2_timing.md`.
+
+### A.4 Analisi di sensitività A2s: macro statali come scarto dalla media nazionale
+
+È un'**analisi di sensitività, non un confronto principale**: non entra nei criteri di
+successo né nella correzione di Bonferroni.
+
+- **Scopo.** Le variabili statali di A2 mescolano due fonti di variazione:
+  - la differenza **tra stati** nello stesso mese, che è la domanda D2;
+  - l'andamento **nel tempo** comune a tutti gli stati.
+
+  Nel train (2007–2013) la seconda è grande e il LightGBM potrebbe usarla come indicatore del
+  periodo di emissione. A2s la toglie.
+- **Specificazione.** Per ogni mese di emissione e per ciascuna delle tre variabili statali
+  (`state_ur`, `state_ur_chg12`, `state_hpi_yoy`):
+  - la media nazionale è la **media semplice tra gli stati** con un valore in quel mese (51
+    con DC, non pesata), calcolata con gli stessi valori real-time;
+  - la feature è il valore dello stato meno quella media;
+  - i flag di valore mancante restano gli stessi di A2.
+- **Il resto è identico ad A2:**
+  - stesse 80 feature della Parte 1;
+  - stessa griglia di 6 punti, early stopping e selezione sulla validation 2014;
+  - stessi vincoli di monotonia, con lo stesso segno atteso;
+  - stessa procedura di calibrazione.
+- **Risultati:**
+  - P2-2: metriche su train e validation, accanto ad A1 e A2;
+  - P2-4: Gini sul test, già osservato, con IC al 95% del bootstrap accoppiato delle
+    differenze A2s − A1 e A2s − A2, solo informativi.
+- **Lettura prevista:**
+  - se A2s e A2 sono simili, il contributo delle macro statali viene dalla differenza tra
+    stati;
+  - se A2 è migliore di A2s in validation, una parte del suo guadagno viene dalla variazione
+    nel tempo, che in un singolo anno di test pesa poco.
+
+### A.5 Chiarimenti di implementazione, decisi prima del training
+
+Sono dettagli non specificati nel §4, fissati qui prima di vedere qualsiasi risultato.
+
+- **Preprocessing delle reti (§4.2):**
+  - colonne binarie, cioè con due valori (flag inclusi): restano 0/1, senza trasformazione
+    quantile;
+  - colonne numeriche: `QuantileTransformer` verso una normale (1.000 quantili, seed 42),
+    stimato sul train;
+  - valori mancanti: 0 dopo la trasformazione.
+- **TabM:**
+  - senza embedding numerici e con dropout 0,1, i valori predefiniti di `TabM.make`;
+  - loss: media della log-loss binaria sui 32 membri dell'ensemble;
+  - PD: media delle probabilità dei membri, come nella ricetta degli autori.
+- **FT-Transformer:** `home_ownership` e `purpose` come feature categoriche con embedding,
+  con una categoria in più per i valori non visti nel train.
+- **Early stopping delle reti:** AUC sull'intera validation 2014 a ogni epoca. Il tempo di
+  questa valutazione è incluso nel tempo di training.
+- **TabPFN (A5):**
+  - stesse 80 feature della Parte 1, con `home_ownership` e `purpose` dichiarate
+    categoriche;
+  - metriche di train su 10.000 prestiti del train **fuori dal contesto** (seed 42), per non
+    valutare TabPFN sugli stessi prestiti che vede;
+  - metriche di validation sul campione fisso di 50.000 prestiti;
+  - calibrazione (§4.6) stimata su quel campione di validation;
+  - A1 valutato sugli stessi prestiti.
+- **Thread CPU:** il valore predefinito di PyTorch (8, i core fisici).

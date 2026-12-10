@@ -18,6 +18,10 @@ dependencies = [
     "statsmodels>=0.14",
     "openpyxl>=3.1.5",
     "requests>=2.34.2",
+    "torch>=2.15.0",
+    "tabm>=0.0.3",
+    "rtdl-revisiting-models>=0.0.2",
+    "tabpfn>=10.3.0",
 ]
 
 [dependency-groups]
