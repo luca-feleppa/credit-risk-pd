@@ -41,6 +41,7 @@ from pd_model.config import (
     RAW_FILE,
     RAW_PARQUET,
     RAW_STR_DTYPES,
+    SPLIT_COL,
     SPLIT_YEARS,
     TARGET,
     TERM_KEEP,
@@ -324,7 +325,7 @@ def _rate_table(df: pd.DataFrame, by: str) -> dict[str, dict[str, Any]]:
 
 def _split_table(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
     """Per-split rows and default rates, in train/validation/test order."""
-    rates = _rate_table(df, "split")
+    rates = _rate_table(df, SPLIT_COL)
     return {
         name: {"years": list(SPLIT_YEARS[name]), **rates.get(name, {"rows": 0, "defaults": 0})}
         for name in SPLIT_YEARS
@@ -354,7 +355,7 @@ def build_perimeter(
         full[col] = kept[col]
     full = make_target(full)
     full["issue_year"] = full["issue_d"].dt.year.astype("int16")
-    full["split"] = assign_split(full["issue_d"])
+    full[SPLIT_COL] = assign_split(full["issue_d"])
     full = full.reset_index(drop=True)
 
     dst.parent.mkdir(parents=True, exist_ok=True)

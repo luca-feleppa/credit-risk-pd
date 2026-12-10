@@ -28,11 +28,20 @@ Motivazione dei vintage: con una durata di 36 mesi, tutti i prestiti emessi entr
 scaduti entro lo snapshot (2018Q4), quindi lo stato finale è osservato. I vintage successivi
 introdurrebbero bias di censura: le insolvenze precoci emergono prima dei rimborsi completi.
 
-**Risultati** (conteggi per filtro):
-- righe lette: _da compilare_
-- escluse per term: _da compilare_
-- escluse per vintage: _da compilare_
-- escluse per credit policy: _da compilare_
+**Risultati** (conteggi per filtro, milestone 2; fonte: `data/interim/ingestion_counts.json`).
+I filtri sono applicati in quest'ordine; ogni riga conta le esclusioni sulle righe rimaste dal filtro precedente.
+
+| Passo | Righe | Dettaglio |
+|---|---:|---|
+| Righe lette dal CSV | 2.260.701 | |
+| Righe non-prestito (righe di riepilogo del file Kaggle) | −33 | senza `loan_amnt` né `issue_d` |
+| Prestiti in ingresso al perimetro | 2.260.668 | |
+| Righe non valide (`issue_d`, `term` o `loan_status` mancanti) | −0 | |
+| Durata diversa da 36 mesi | −650.914 | tutte `60 months` |
+| Vintage fuori 2007-06..2015-12 | −988.585 | 2016: 323.495; 2017: 320.419; 2018: 344.671 |
+| "Does not meet the credit policy" | −2.438 | Status: Fully Paid 1.789; Status: Charged Off 649 |
+| Stato non finale (vedi §2) | −147 | |
+| **Perimetro finale** | **618.584** | |
 
 ## 2. Target
 
@@ -40,9 +49,31 @@ introdurrebbero bias di censura: le insolvenze precoci emergono prima dei rimbor
 - `default = 0` se `loan_status` = "Fully Paid"
 - altri stati (Current, Late, In Grace Period, …) esclusi e contati. Attesa: pochissimi.
 
-**Risultati:**
-- righe escluse per stato non finale: _da compilare_
-- tasso di default complessivo: _da compilare_
+**Risultati** (milestone 2):
+- righe escluse per stato non finale: **147** (0,02% del perimetro): Current 72, Late (31-120 days) 61,
+  In Grace Period 9, Late (16-30 days) 5. Tutte emesse nel 2015; nessuna esclusione nei vintage 2007–2014.
+- verifica per mese di emissione 2015 (soglia di allerta fissata: 1% del mese):
+
+  | Mese | Prestiti (prima del filtro) | Non finali | % |
+  |---|---:|---:|---:|
+  | 2015-01 | 23.632 | 1 | 0,004 |
+  | 2015-02 | 16.023 | 0 | 0,000 |
+  | 2015-03 | 16.914 | 0 | 0,000 |
+  | 2015-04 | 23.619 | 0 | 0,000 |
+  | 2015-05 | 21.539 | 0 | 0,000 |
+  | 2015-06 | 19.064 | 0 | 0,000 |
+  | 2015-07 | 30.866 | 2 | 0,006 |
+  | 2015-08 | 23.939 | 1 | 0,004 |
+  | 2015-09 | 18.767 | 2 | 0,011 |
+  | 2015-10 | 33.202 | 16 | 0,048 |
+  | 2015-11 | 25.269 | 27 | 0,107 |
+  | 2015-12 | 30.339 | 98 | 0,323 |
+
+  Il massimo (dicembre 2015, 0,32%, di cui 47 "Late (31-120 days)") resta sotto la soglia dell'1%: la
+  regola di esclusione resta quella pre-registrata, senza riclassificare i "Late" come default né
+  accorciare il test. Il possibile effetto (lieve sottostima del default negli ultimi mesi del 2015)
+  è trascurabile e documentato qui.
+- tasso di default complessivo: **13,90%** (85.955 default su 618.584).
 
 ## 3. Split out-of-time
 
@@ -52,10 +83,42 @@ introdurrebbero bias di censura: le insolvenze precoci emergono prima dei rimbor
 | Validation | 2014 | tuning iperparametri, early stopping, calibrazione, scelta del binning |
 | Test | 2015 | valutazione finale, una sola volta |
 
-**Risultati** (righe e tasso di default per set):
-- train: _da compilare_
-- validation: _da compilare_
-- test: _da compilare_
+**Risultati** (righe e tasso di default per set, milestone 2):
+
+| Set | Vintage | Righe | Default | Tasso |
+|---|---|---:|---:|---:|
+| Train | 2007–2013 | 172.988 | 21.508 | 12,43% |
+| Validation | 2014 | 162.570 | 22.315 | 13,73% |
+| Test | 2015 | 283.026 | 42.132 | 14,89% |
+
+Tasso di default per anno di emissione:
+
+| Anno | Righe | Default | Tasso |
+|---|---:|---:|---:|
+| 2007 | 251 | 45 | 17,93% |
+| 2008 | 1.562 | 247 | 15,81% |
+| 2009 | 4.716 | 594 | 12,60% |
+| 2010 | 8.466 | 842 | 9,95% |
+| 2011 | 14.101 | 1.499 | 10,63% |
+| 2012 | 43.470 | 5.903 | 13,58% |
+| 2013 | 100.422 | 12.378 | 12,33% |
+| 2014 | 162.570 | 22.315 | 13,73% |
+| 2015 | 283.026 | 42.132 | 14,89% |
+
+**Nota sul drift del tasso di default.** Il tasso di default cresce da train (12,4%) a validation
+(13,7%) a test (14,9%). Il tasso aggregato del test è noto dal log di ingestione; nessun modello è
+stato ancora valutato sul test. Conseguenze dichiarate ora:
+- un modello calibrato su train/validation tenderà a **sottostimare** la PD media sul 2015;
+- la calibrazione viene stimata **solo sulla validation 2014** e **non verrà corretta dopo aver visto
+  il test** (niente ricalibrazione, aggiustamento dell'intercetta o scelta del metodo di calibrazione
+  sul 2015). L'eventuale scostamento tra PD prevista e tasso osservato sul test verrà riportato come
+  risultato di calibrazione out-of-time, non corretto.
+
+**Nota sul doppio uso della validation.** La validation 2014 serve sia per l'**early stopping** del
+LightGBM (e per il tuning degli iperparametri e la scelta del binning) sia per stimare la
+**calibrazione** (isotonic o Platt). Le metriche sulla validation sono quindi ottimistiche e non
+vanno lette come stima della performance fuori campione: quella è affidata solo al test 2015. Non
+si usa un ulteriore campione di calibrazione separato, per non sottrarre vintage al train o al test.
 
 ## 4. Variabili vietate
 

@@ -26,7 +26,8 @@ import statsmodels.api as sm
 from optbinning import OptimalBinning
 
 from pd_model import config
-from pd_model.evaluate import MODELS_DIR, gini, load_splits, model_feature_columns
+from pd_model.config import MODELS_DIR
+from pd_model.evaluate import gini, load_splits, model_feature_columns
 
 # optbinning: WoE = ln(%non-event / %event) -> higher WoE = lower risk.
 EXPECTED_COEF_SIGN: int = -1

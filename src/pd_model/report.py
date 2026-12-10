@@ -20,9 +20,8 @@ import pandas as pd  # noqa: E402
 from sklearn.metrics import roc_curve  # noqa: E402
 
 from pd_model import config  # noqa: E402
+from pd_model.config import MODELS_DIR, SPLIT_COL  # noqa: E402
 from pd_model.evaluate import (  # noqa: E402
-    MODELS_DIR,
-    SPLIT_COL,
     brier,
     calibration_table,
     gini,

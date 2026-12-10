@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 
 from pd_model import config
-from pd_model.evaluate import MODELS_DIR, gini, load_splits
+from pd_model.config import MODELS_DIR
+from pd_model.evaluate import gini, load_splits
 
 
 def _grade_series(x: pd.DataFrame | pd.Series) -> pd.Series:

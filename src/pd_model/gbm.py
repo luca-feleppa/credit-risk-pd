@@ -18,7 +18,8 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 
 from pd_model import config
-from pd_model.evaluate import MODELS_DIR, brier, gini, load_splits, model_feature_columns
+from pd_model.config import MODELS_DIR
+from pd_model.evaluate import brier, gini, load_splits, model_feature_columns
 
 DEFAULT_PARAMS: dict[str, Any] = {
     "objective": "binary",

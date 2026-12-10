@@ -21,7 +21,8 @@ import pandas as pd  # noqa: E402
 import shap  # noqa: E402
 
 from pd_model import config  # noqa: E402
-from pd_model.evaluate import MODELS_DIR, load_splits  # noqa: E402
+from pd_model.config import MODELS_DIR  # noqa: E402
+from pd_model.evaluate import load_splits  # noqa: E402
 from pd_model.gbm import GBMModel  # noqa: E402
 
 

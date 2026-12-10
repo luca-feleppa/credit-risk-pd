@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from pd_model.config import DATE_COL, SPLIT_YEARS
+from pd_model.config import DATE_COL, SPLIT_COL, SPLIT_YEARS
 
 
 def assign_split(issue_d: pd.Series) -> pd.Series:
@@ -31,7 +31,7 @@ def assign_split(issue_d: pd.Series) -> pd.Series:
     if (labels == "").any():
         bad = sorted({str(y) for y in years[labels == ""].tolist()})
         raise ValueError(f"Issue years outside every split: {bad}")
-    return pd.Series(labels, index=issue_d.index, name="split", dtype=object)
+    return pd.Series(labels, index=issue_d.index, name=SPLIT_COL, dtype=object)
 
 
 def check_no_overlap(splits: dict[str, pd.DataFrame], date_col: str = DATE_COL) -> None:

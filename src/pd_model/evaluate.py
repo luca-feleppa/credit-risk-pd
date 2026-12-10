@@ -1,7 +1,8 @@
 """Performance metrics: discrimination, calibration, stability, bootstrap.
 
 Also hosts the shared helpers used by the model modules to load the
-feature dataset split by issue year and to select model features. The test
+feature dataset split by issue year (the split logic lives only in
+``pd_model.split``) and to select model features. The test
 split is only loaded when explicitly requested (``--final``), which is the
 milestone-5 guard: no development choice may depend on it.
 """
@@ -20,9 +21,8 @@ import pandas as pd
 from sklearn.metrics import brier_score_loss, roc_auc_score, roc_curve
 
 from pd_model import config
-
-MODELS_DIR: Path = config.DATA_DIR / "models"
-SPLIT_COL: str = "split"
+from pd_model.config import MODELS_DIR, SPLIT_COL
+from pd_model.split import assign_split, split_out_of_time
 
 ArrayLike = np.ndarray | pd.Series | list
 
@@ -243,26 +243,28 @@ def summary_metrics(y: ArrayLike, p: ArrayLike) -> dict[str, float]:
 # --------------------------------------------------------------------------
 
 
-def assign_split(issue_dates: pd.Series) -> pd.Series:
-    """Map issue dates to train / validation / test using ``config.SPLIT_YEARS``."""
-    years = pd.to_datetime(issue_dates).dt.year
-    out = pd.Series(pd.NA, index=issue_dates.index, dtype="string")
-    for name, (start, end) in config.SPLIT_YEARS.items():
-        out[(years >= start) & (years <= end)] = name
-    return out
-
-
 def load_splits(
     path: Path = config.FEATURES_PARQUET, include_test: bool = False
 ) -> dict[str, pd.DataFrame]:
-    """Load the feature dataset split by issue year.
+    """Load the feature dataset split by issue year with ``pd_model.split``.
 
-    The test split is returned only when ``include_test`` is True.
+    The split is always recomputed from the issue date by
+    ``split.split_out_of_time`` (which also checks that the sets are disjoint
+    and ordered in time); a stored ``split`` column, if present, must agree
+    with it. The test split is returned only when ``include_test`` is True.
+
+    Raises:
+        ValueError: if a stored split column disagrees with ``pd_model.split``.
     """
     df = pd.read_parquet(path)
-    split = df[SPLIT_COL] if SPLIT_COL in df.columns else assign_split(df[config.DATE_COL])
+    if SPLIT_COL in df.columns:
+        expected = assign_split(df[config.DATE_COL])
+        mismatch = int((df[SPLIT_COL].astype("object") != expected).sum())
+        if mismatch:
+            raise ValueError(f"{mismatch} rows have a stored split that disagrees with split.py")
+    splits = split_out_of_time(df)
     names = ["train", "validation"] + (["test"] if include_test else [])
-    return {name: df.loc[split == name].reset_index(drop=True) for name in names}
+    return {name: splits[name].reset_index(drop=True) for name in names}
 
 
 def _is_excluded(col: str) -> bool:

@@ -24,6 +24,7 @@ INTERIM_DIR: Path = DATA_DIR / "interim"
 PROCESSED_DIR: Path = DATA_DIR / "processed"
 REPORTS_DIR: Path = ROOT_DIR / "reports"
 FIGURES_DIR: Path = REPORTS_DIR / "figures"
+MODELS_DIR: Path = DATA_DIR / "models"  # fitted models, predictions, metrics (not versioned)
 
 RAW_FILE: Path = RAW_DIR / "accepted_2007_to_2018Q4.csv.gz"
 RAW_PARQUET: Path = INTERIM_DIR / "accepted_raw.parquet"
@@ -58,6 +59,7 @@ GOOD_STATUSES: tuple[str, ...] = ("Fully Paid",)
 # Out-of-time split (by issue year)
 # --------------------------------------------------------------------------
 DATE_COL: str = "issue_d"
+SPLIT_COL: str = "split"
 SPLIT_YEARS: dict[str, tuple[int, int]] = {
     "train": (2007, 2013),
     "validation": (2014, 2014),
