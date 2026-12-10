@@ -1,0 +1,31 @@
+.PHONY: all data features train evaluate final report test lint
+
+all: data features train evaluate report
+
+data:
+	uv run python -m pd_model.data
+
+features:
+	uv run python -m pd_model.features
+
+train:
+	uv run python -m pd_model.benchmark
+	uv run python -m pd_model.scorecard
+	uv run python -m pd_model.gbm
+
+evaluate:
+	uv run python -m pd_model.evaluate
+
+# Test set: run once, at milestone 5 only.
+final:
+	uv run python -m pd_model.evaluate --final
+
+report:
+	uv run python -m pd_model.explain
+	uv run python -m pd_model.report
+
+test:
+	uv run pytest
+
+lint:
+	uv run ruff check .

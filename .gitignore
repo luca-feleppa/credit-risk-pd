@@ -1,0 +1,24 @@
+# Data (never versioned)
+data/
+data/raw/
+data/interim/
+data/processed/
+data/external/
+*.parquet
+*.csv*
+*.zip
+
+# Environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
