@@ -119,8 +119,11 @@ def _bin_shares(
         e_num = expected.to_numpy(dtype=float)
         a_num = actual.to_numpy(dtype=float)
         finite = e_num[~np.isnan(e_num)]
-        edges = np.unique(np.quantile(finite, np.linspace(0, 1, n_bins + 1)))
-        edges[0], edges[-1] = -np.inf, np.inf
+        if finite.size == 0:  # expected entirely missing: one value bin + the missing bin
+            edges = np.array([-np.inf, np.inf])
+        else:
+            edges = np.unique(np.quantile(finite, np.linspace(0, 1, n_bins + 1)))
+            edges[0], edges[-1] = -np.inf, np.inf
         if len(edges) < 2:
             edges = np.array([-np.inf, np.inf])
 

@@ -160,6 +160,7 @@ un equivalente diretto:
 | Target `make` | Equivalente `uv run` | Cosa fa |
 |---|---|---|
 | `make data` | `uv run python -m pd_model.data` | CSV → parquet, perimetro, target, conteggi |
+| `make eda` | `uv run python -m pd_model.eda` | EDA: figure in `reports/figures/`, tabelle in `reports/tables/` |
 | `make features` | `uv run python -m pd_model.features` | rimozione leakage, feature derivate |
 | `make train` | `uv run python -m pd_model.benchmark`<br>`uv run python -m pd_model.scorecard`<br>`uv run python -m pd_model.gbm` | benchmark, scorecard, LightGBM + calibrazione |
 | `make evaluate` | `uv run python -m pd_model.evaluate` | metriche su train e validation |

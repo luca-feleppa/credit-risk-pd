@@ -67,6 +67,15 @@ def test_psi_shifted_distribution_is_unstable() -> None:
     assert psi_label(value) == "unstable"
 
 
+def test_psi_expected_all_missing_is_finite_and_unstable() -> None:
+    expected = np.full(500, np.nan)
+    actual = np.r_[np.full(250, np.nan), np.arange(250, dtype=float)]
+    value = psi(expected, actual)
+    assert np.isfinite(value)
+    assert psi_label(value) == "unstable"
+    assert psi(expected, expected) == pytest.approx(0.0)
+
+
 def test_psi_handles_missing_and_categories() -> None:
     a = pd.Series(["A", "B", None, "A"] * 100)
     assert psi(a, a) == pytest.approx(0.0, abs=1e-9)

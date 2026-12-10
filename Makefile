@@ -1,9 +1,12 @@
-.PHONY: all data features train evaluate final report test lint
+.PHONY: all data eda features train evaluate final report test lint
 
-all: data features train evaluate report
+all: data eda features train evaluate report
 
 data:
 	uv run python -m pd_model.data
+
+eda:
+	uv run python -m pd_model.eda
 
 features:
 	uv run python -m pd_model.features
