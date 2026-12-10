@@ -1,0 +1,379 @@
+# Pre-registrazione v2 — Parte 2: variabili macro, aspettative di mercato e nuove architetture
+
+> **Stato: CONGELATA** con il commit che porta il tag `prereg-v2-freeze`. Prima di quel commit
+> non sono stati scaricati dati macro né addestrati modelli. Ogni modifica successiva va
+> registrata come deviazione (§8).
+>
+> **Scelte approvate il 2026-12-10:**
+> - tutte le architetture (TabM, FT-Transformer, TabPFN) su CPU, senza GPU esterna; un modello
+>   troppo lento viene saltato secondo la regola di tempo del §4.5, che dipende solo dal tempo e
+>   mai dai risultati;
+> - TabPFN su un sottocampione (§4.4);
+> - tre variabili macro nazionali per lo stadio B (§3.4);
+> - data di informazione al primo giorno del mese *m*−1 (§3.1);
+> - PD di base rolling-origin per il backtest dello stadio B (§5.2).
+
+| Voce | Valore |
+|---|---|
+| Data di redazione | 2026-12-10 |
+| Branch | `part2` |
+| Base | Parte 1 completa (tag `prereg-freeze`; commit del Milestone 7 `0ad0643`) |
+| Pre-registrazione della Parte 1 | [PREREGISTRATION.md](PREREGISTRATION.md), invariata |
+
+## 0. Nota sul test già osservato
+
+**Il test 2015 è già stato osservato nella Parte 1.** Sono noti:
+- il tasso di default (14,89%);
+- la sottostima della PD (LightGBM calibrato 13,7%);
+- il Gini dei modelli della Parte 1 (LightGBM 0,375, scorecard 0,340, `sub_grade` 0,357);
+- l'andamento del default per vintage.
+
+Di conseguenza:
+- ogni risultato della Parte 2 sul 2015 è dichiarato come **"test già osservato"** e non come
+  stima fuori campione indipendente;
+- per lo **stadio A** (discriminazione) il 2015 resta il set di confronto finale, valutato una
+  sola volta per tutti i modelli, ma con questa avvertenza;
+- per lo **stadio B** (livello della PD) il 2015 è **solo un risultato secondario**: la
+  sottostima del 2015 è proprio ciò che lo stadio B cerca di correggere, ed è nota. La prova
+  principale è il backtest 2011–2014 (§5.3).
+
+Le scelte di questo documento sono motivate da ragionamento economico e da vincoli pratici. Non
+derivano da analisi sul 2015 diverse da quelle già pubblicate nella Parte 1.
+
+## 1. Domande di ricerca e ipotesi
+
+**D1 — Architetture.**
+- *Domanda:* due reti neurali per dati tabellari (TabM e FT-Transformer) e un modello
+  foundation (TabPFN) battono in discriminazione il LightGBM della Parte 1?
+- *H1a:* né TabM né FT-Transformer superano il LightGBM in modo significativo. Su dati
+  tabellari di questa dimensione i GBDT restano di solito competitivi; un eventuale guadagno
+  sarebbe piccolo (< 0,01 di Gini).
+- *H1b:* TabPFN, limitato a un contesto di pochi prestiti di train perché si esegue su CPU (§4.4),
+  **non** supera il LightGBM stimato su 172.988 prestiti.
+
+**D2 — Macro per stato (variazione tra stati).**
+- *Domanda:* disoccupazione statale e variazione dei prezzi delle case statali, usate come
+  feature, migliorano la discriminazione?
+- *H2:* migliorano poco. Il test 2015 è un solo anno, quindi misura solo la variazione **tra
+  stati** nello stesso periodo; nella Parte 1 `addr_state` aveva IV 0,015. Ci aspettiamo un
+  guadagno di Gini positivo ma inferiore a 0,005.
+
+**D3 — Modello di livello (due stadi).**
+- *Domanda:* variabili macro nazionali e aspettative di mercato note al momento della richiesta
+  spiegano il livello del tasso di default per periodo di emissione, e correggono la sottostima?
+- *H3:* le variabili macro riducono l'errore sul tasso di default annuo rispetto a nessun
+  aggiustamento e a un aggiustamento costante.
+- *Ipotesi alternativa, da tenere esplicita:* il livello del default tra vintage dipende
+  soprattutto da scelte del lender (politica di credito, mix di prodotto, canali di funding) che
+  le variabili macro non misurano. In questo caso lo stadio B non batte l'aggiustamento costante.
+
+## 2. Dati, perimetro e split
+
+- **Perimetro, target, split e feature: identici alla Parte 1.**
+  - train 2007–2013 (172.988 prestiti);
+  - validation 2014 (162.570);
+  - test 2015 (283.026);
+  - 80 feature del LightGBM; seed 42.
+- **Vintage piccoli:** il 2007 ha 251 prestiti, il 2008 1.562 e il 2009 4.716. Ogni statistica
+  per periodo è pesata per numero di prestiti, e questi vintage sono segnalati nei risultati.
+- **`addr_state`** si usa solo come chiave per collegare i dati macro statali. Non entra mai
+  come feature.
+
+## 3. Variabili macro e regole real-time
+
+### 3.1 Data di informazione
+
+`issue_d` è noto solo a livello di mese, e la data della richiesta precede l'emissione di un
+numero di giorni non osservato. Regola conservativa:
+
+> **Data di informazione** di un prestito emesso nel mese *m* = **primo giorno del mese *m*−1**.
+> Si usa solo ciò che era pubblicato **prima** di quella data.
+
+In pratica i dati vengono "congelati" circa un mese prima dell'inizio del mese di emissione, così
+da essere noti anche per richieste presentate nel mese precedente.
+
+### 3.2 Regole vincolanti
+
+1. **Fonti gratuite:**
+   - FRED e ALFRED (Federal Reserve Bank of St. Louis);
+   - Philadelphia Fed: Survey of Professional Forecasters e Real-Time Data Set.
+2. **Serie soggette a revisione:** si usa la **versione (vintage) in vigore alla data di
+   informazione**, cioè la vintage ALFRED con data ≤ data di informazione, e l'ultima
+   osservazione presente in quella vintage. Il ritardo di pubblicazione è quindi quello reale,
+   non ipotizzato.
+3. **Serie di mercato non soggette a revisione** (rendimenti, spread): media dell'ultimo mese di
+   calendario completo prima della data di informazione.
+4. **Vintage mancanti:** se per una data non esiste una vintage precedente, il valore è
+   **mancante**, con flag. Non si riempie mai con dati rivisti né con osservazioni successive.
+   Atteso per i primi mesi del 2007–2008.
+5. **Serie senza storia di vintage:** se una serie soggetta a revisione non ha vintage per la
+   maggior parte del periodo 2008–2015, viene **esclusa**. La sostituzione è documentata come
+   deviazione; nessuna approssimazione con dati rivisti.
+6. **Codice e test:** modulo `src/pd_model/macro.py` con cache in `data/external/` (non
+   versionata). Per **ogni serie** un test verifica che per ogni prestito:
+   - la data della vintage usata sia ≤ data di informazione;
+   - il periodo dell'osservazione usata sia anteriore alla data di informazione.
+
+### 3.3 Variabili macro per stato (stadio A, D2)
+
+| Variabile | Fonte (FRED/ALFRED) | Trasformazione | Segno atteso sul rischio |
+|---|---|---|---|
+| `state_ur` | tasso di disoccupazione statale, destagionalizzato (`{ST}UR`, BLS LAUS), vintage ALFRED | ultimo mese pubblicato | + |
+| `state_ur_chg12` | come sopra | variazione sui 12 mesi, nella stessa vintage | + |
+| `state_hpi_yoy` | FHFA All-Transactions HPI statale (`{ST}STHPI`), trimestrale, vintage ALFRED | variazione % annua dell'ultimo trimestre pubblicato, nella stessa vintage | − |
+
+Copertura attesa:
+- le vintage ALFRED della disoccupazione statale partono dal giugno 2007, quelle dell'HPI
+  statale dal maggio 2008;
+- per i prestiti precedenti la variabile è mancante con flag (regola 4): sono circa 1.100
+  prestiti emessi prima del luglio 2008, tutti nel train;
+- la copertura effettiva viene verificata e documentata nel milestone dati.
+
+Nel LightGBM con macro si aggiungono i vincoli di monotonia secondo il segno atteso.
+
+### 3.4 Variabili macro nazionali per lo stadio B (D3): massimo 4
+
+**Scelta: 3 variabili.**
+
+| # | Variabile | Fonte | Costruzione real-time | Segno atteso sul default | Motivazione economica |
+|---|---|---|---|---|---|
+| 1 | `spf_unemp_chg` | SPF, Philadelphia Fed (mediana, `UNEMP`) | previsione a 4 trimestri meno previsione del trimestre corrente (`UNEMP6 − UNEMP2`), dall'ultima indagine **pubblicata** prima della data di informazione | + | Il default di un prestito a 36 mesi dipende dal mercato del lavoro **futuro**: un aumento atteso della disoccupazione anticipa perdite di reddito dei debitori. È un'aspettativa, nota per costruzione al momento della richiesta. |
+| 2 | `baa_spread` | FRED `BAA10Y` (Moody's BAA − Treasury 10 anni) | media del mese completo precedente | + | È il prezzo di mercato del rischio di credito e un indicatore delle condizioni finanziarie: si allarga quando il mercato si aspetta più insolvenze. Dati di mercato, non rivisti. |
+| 3 | `payems_yoy` | FRED/ALFRED `PAYEMS` (occupati non agricoli) | variazione % annua dell'ultimo mese pubblicato, nella vintage in vigore | − | È lo stato **attuale** del mercato del lavoro, distinto dall'aspettativa della variabile 1. Rivisto spesso, quindi si usano le vintage. |
+
+**Candidati non proposti, con motivazione:**
+- **Percorso atteso dei tassi** (spread Treasury 2 anni − fed funds, o forward a 1 anno). Dal
+  dicembre 2008 al dicembre 2015 i fed funds erano al limite inferiore dello zero, quindi lo
+  spread varia pochissimo per gran parte del campione e l'effetto economico è ambiguo (rialzi
+  attesi = economia forte, ma anche oneri maggiori sul debito a tasso variabile). Non incluso.
+- **Livello della disoccupazione nazionale:** molto correlato con la variabile 3 e con la
+  disoccupazione statale; si preferisce la coppia stato attuale (payroll) + aspettativa (SPF).
+- **PIL real-time:** trimestrale e rilasciato con più ritardo; ridondante con il payroll.
+
+**Perché 3 e non 4.** Lo stadio B si stima su pochi cluster mensili: 12 mesi per prevedere il
+2011, 48 per il 2014. Ogni variabile in più consuma gradi di libertà su una dimensione (il tempo)
+dove i dati sono scarsi.
+
+## 4. Stadio A — Discriminazione (D1, D2)
+
+### 4.1 Disegno
+
+Disegno 2×2 esteso a due reti neurali, più un braccio foundation:
+
+| | Senza macro | Con macro per stato |
+|---|---|---|
+| **LightGBM** | A1 = LightGBM della Parte 1, **invariato** (nessun nuovo tuning) | A2 = stessa griglia della Parte 1 (6 punti), feature + 3 macro statali e relativi flag |
+| **TabM** | A3 | A4 = come A3, con le 3 macro statali |
+| **FT-Transformer** | A6 | A7 = come A6, con le 3 macro statali |
+| **TabPFN** | A5 (§4.4) | — |
+
+Ordine di esecuzione: A2, A3, A4, A6, A7, A5 (dal più economico al più costoso).
+
+### 4.2 Preprocessing comune alle reti neurali
+
+Stimato solo sul train, identico per TabM e FT-Transformer:
+- numeriche: trasformazione quantile verso una normale; i mancanti diventano 0 dopo la
+  trasformazione, affiancati dai flag `_missing` e `not_collected_*` già presenti;
+- categoriche (`home_ownership`, `purpose`): one-hot per TabM, embedding nativi per
+  FT-Transformer;
+- nessuna feature nuova.
+
+**Limiti noti:** le reti neurali non hanno vincoli di monotonia, a differenza del LightGBM. Le
+direzioni economiche delle variabili principali vengono verificate a posteriori con le
+dipendenze parziali, solo come descrizione.
+
+### 4.3 Le due reti neurali
+
+**TabM** (Gorishniy et al., ICLR 2025; pacchetto `tabm` 0.0.3, Apache 2.0): un ensemble
+efficiente di MLP.
+- fissi: k = 32 membri dell'ensemble, AdamW, batch 1.024, massimo 100 epoche, early stopping
+  sull'AUC di validation (pazienza 10), seed 42;
+- griglia di 4 punti: profondità {2, 3} × larghezza {256, 512}, learning rate 1e-3, weight
+  decay 1e-4;
+- **selezione sull'AUC della validation 2014.**
+
+**FT-Transformer** (Gorishniy et al., NeurIPS 2021; pacchetto `rtdl_revisiting_models` 0.0.2,
+Apache 2.0): un transformer con un token per feature.
+- **una sola configurazione, quella predefinita degli autori** (`get_default_kwargs()`: 3
+  blocchi, dimensione 192, 8 teste, dropout di attenzione 0,2, dropout FFN 0,1), proposta dagli
+  autori come forte senza tuning. Nessuna griglia, perché su CPU ogni configurazione costa ore;
+- AdamW con learning rate 1e-4 e weight decay 1e-5 (i valori predefiniti degli autori), batch
+  1.024, massimo 50 epoche, early stopping sull'AUC di validation (pazienza 5), seed 42.
+
+### 4.4 TabPFN (modello foundation)
+
+**Versione verificata il 2026-12-10** (repository e documentazione ufficiale di Prior Labs):
+
+| Voce | Situazione |
+|---|---|
+| Pacchetto | `tabpfn` 10.3.0 (26 novembre 2026), codice Apache 2.0, Python ≥ 3.10, richiede PyTorch |
+| Checkpoint locale predefinito | TabPFN-3.5 (il successivo TabPFN-4 è disponibile solo via API) |
+| Licenza dei pesi 3.5 | "TABPFN-3.5 License v1.0", **non commerciale**: ricerca, valutazione e benchmarking; i risultati non possono servire a decisioni commerciali o prodotti a pagamento |
+| Download dei pesi | richiede un account Prior Labs e l'accettazione della licenza (token `TABPFN_TOKEN`) |
+| Limiti di dimensione | fino a 1.000.000 di righe e 20.000 colonne **su GPU**; **su CPU 5.000 righe di training** (TabPFN-3 e 3.5), superabili con `TABPFN_ALLOW_CPU_LARGE_DATASET=true`, ma "lento" secondo la documentazione |
+| Alternativa a licenza permissiva | pesi TabPFN-2 (Apache 2.0 con obbligo di attribuzione), massimo 10.000 righe |
+
+**Configurazione** (approvata: niente GPU esterna, quindi sottocampione su CPU):
+- TabPFN-3.5 su CPU, con impostazioni predefinite e nessun tuning. La licenza dei pesi viene
+  accettata dall'utente con il proprio account Prior Labs; se non viene accettata, A5 non si
+  esegue e lo si documenta;
+- contesto di **10.000 prestiti del train** estratti a caso (seed 42, stratificati per target);
+- valutazione su un **campione casuale fisso di 50.000 prestiti** della validation e del test
+  (seed 42). Il LightGBM A1 viene valutato **sugli stessi prestiti**, per un confronto accoppiato.
+
+Se dopo una prova di tempo su 1.000 prestiti l'inferenza stimata sui due campioni supera 8 ore,
+il campione scende a 20.000 per set; se anche così supera 8 ore, A5 è "non eseguito per limiti di
+calcolo" (§4.5). È una regola dipendente solo dal tempo, non dai risultati.
+TabPFN non viene usato con le variabili macro.
+
+**Limite del confronto:** TabPFN vede 10.000 prestiti contro i 172.988 del LightGBM. Un esito
+negativo misurerà TabPFN **in questa configurazione su CPU**, non il modello in assoluto.
+
+### 4.5 Risorse di calcolo e regola di tempo
+
+- **Hardware:** nessuna GPU NVIDIA. CPU AMD a 16 thread, circa 20 GB di RAM. Tutto gira su CPU
+  (PyTorch in versione CPU).
+- **Tempi:** si registrano i tempi di training e di inferenza (secondi, per modello e set) in
+  `reports/tables/p2_timing.md`.
+- **Budget:** 8 ore di training per braccio (A3, A4, A6, A7, griglia inclusa); 8 ore di
+  inferenza per A5 (§4.4).
+- **Stima:** prima di ogni braccio si misura la durata della prima epoca della prima
+  configurazione e la si moltiplica per il numero massimo di epoche e di configurazioni. Il
+  giro di prova viene scartato e il training riparte da zero con lo stesso seed. Le metriche di
+  validation del giro di prova non vengono guardate.
+- **Se la stima supera il budget**, nell'ordine:
+  1. il massimo di epoche si dimezza (TabM 50, FT-Transformer 25), con la stessa pazienza;
+  2. se ancora non basta, il braccio è **"non eseguito per limiti di calcolo"** e lo si
+     documenta come risultato. La decisione si prende con l'utente, guardando solo la stima di
+     tempo.
+- Un braccio saltato non cambia il resto del disegno: la correzione di Bonferroni resta quella
+  per quattro confronti primari (§4.7), quindi conservativa.
+
+### 4.6 Calibrazione
+
+Per A2–A7 si usa la stessa procedura della Parte 1:
+- metodo (isotonic o Platt) scelto per Brier medio in una CV a 5 fold sulla validation 2014;
+- calibratore stimato su tutta la validation.
+
+### 4.7 Metriche e criteri di successo (stadio A)
+
+**Metriche per ogni modello, su train, validation e test (già osservato):**
+- AUC, Gini, KS, Brier;
+- calibrazione per decili della PD prevista e PD media contro tasso osservato;
+- PSI della PD tra train e test;
+- IC bootstrap al 95% del Gini (1.000 ricampionamenti, seed 42).
+
+**Confronti primari** (differenze di Gini sul test, **bootstrap accoppiato** a 1.000
+ricampionamenti). Con quattro confronti primari si applica Bonferroni: intervalli al **98,75%**
+(1 − 0,05/4).
+
+| Confronto | Domanda | Successo se |
+|---|---|---|
+| A3 − A1 (TabM vs LightGBM, senza macro) | D1 | differenza > 0 e estremo inferiore dell'IC al 98,75% > 0 |
+| A6 − A1 (FT-Transformer vs LightGBM, senza macro) | D1 | come sopra |
+| A5 − A1 sugli stessi prestiti (TabPFN vs LightGBM) | D1 | come sopra |
+| A2 − A1 (LightGBM con vs senza macro) | D2 | come sopra |
+
+**Confronti secondari** (IC al 95%, informativi): A4 − A3 e A7 − A6, cioè ciascuna rete
+neurale con e senza macro.
+
+**Rilevanza pratica:** una differenza significativa ma inferiore a 0,01 di Gini viene dichiarata
+"statisticamente significativa ma di rilevanza pratica limitata", come nella Parte 1.
+
+**Coerenza con la validation:** un miglioramento sul test accompagnato da un peggioramento sulla
+validation 2014 viene segnalato come non robusto.
+
+## 5. Stadio B — Livello della PD (D3)
+
+### 5.1 Modello
+
+    logit(PD_adj) = logit(PD_base) + a + b' · macro_t
+
+- regressione logistica con **offset** `logit(PD_base)` sui dati a livello di prestito;
+- errori standard **clusterizzati per mese di emissione**, perché le macro sono costanti nel
+  mese;
+- nessuna selezione automatica delle variabili: sempre tutte e sole le variabili del §3.4.
+
+### 5.2 PD di base senza informazione dal futuro
+
+Il LightGBM della Parte 1 è stato stimato sui vintage 2007–2013. Le sue PD su quegli anni sono
+**in campione**: usarle come offset nel backtest 2011–2013 significherebbe che la PD di base
+dell'anno *t* "conosce" già i default dell'anno *t*. Scelta:
+
+- **PD di base nel backtest, rolling-origin.** Per ogni anno *s* = 2010, …, 2014 si ristima un
+  LightGBM con gli **iperparametri congelati della Parte 1** (`num_leaves` 15,
+  `min_child_samples` 1000, `learning_rate` 0,03, 801 iterazioni fisse, seed 42, stessi vincoli),
+  sui soli vintage < *s*. Le sue PD non calibrate sui prestiti dell'anno *s* sono la PD di base
+  di quell'anno: fuori campione per costruzione.
+- **Questi modelli non sostituiscono il LightGBM della Parte 1:** servono solo a costruire offset
+  onesti per il backtest. Il modello per *s* = 2014 è stimato sugli stessi vintage del LightGBM
+  della Parte 1, con gli stessi parametri e iterazioni, e coincide con la sua PD non calibrata;
+  viene verificato nel milestone.
+- **Applicazione secondaria al 2015.** PD di base = PD non calibrata del LightGBM della Parte 1;
+  lo stadio B è stimato sugli offset onesti 2010–2014.
+
+### 5.3 Backtest con finestra crescente (prova principale)
+
+Per *t* = 2011, 2012, 2013, 2014:
+- stima su tutti i prestiti emessi negli anni 2010, …, *t*−1, con le PD di base del §5.2;
+- previsione sui prestiti dell'anno *t*.
+
+La stima del 2011 si basa sui soli 12 mesi del 2010: è segnalata come fragile.
+
+**Modelli confrontati**, tutti con la stessa PD di base e la stessa finestra:
+
+| Modello | Specificazione |
+|---|---|
+| B0 — nessun aggiustamento | PD di base |
+| B1 — aggiustamento costante | solo `a`: riporta la PD al tasso medio di lungo periodo della finestra di stima |
+| B2 — macro | `a + b' · macro_t`, con le variabili del §3.4 |
+
+### 5.4 Metriche e criteri di successo (stadio B)
+
+**Metriche:**
+- **metrica principale:** errore assoluto medio tra tasso di default previsto (PD media) e
+  osservato per anno, sugli anni 2011–2014, **pesato per numero di prestiti**. Si riporta anche
+  la media semplice per anno;
+- Brier e log-loss sui prestiti degli anni di backtest;
+- errore per mese (pesato per prestiti) e calibrazione per decili;
+- coefficienti con errori clusterizzati, e loro stabilità tra le finestre.
+
+**Successo di D3** se e solo se valgono entrambe le condizioni:
+1. B2 ha l'errore principale più basso sia di B0 sia di B1;
+2. la differenza di Brier B2 − B1 sugli anni 2011–2014 è negativa, con IC al 95% da un
+   **bootstrap a blocchi per mese di emissione** (1.000 ricampionamenti dei mesi, seed 42) tutto
+   sotto zero.
+
+**Segni attesi** (§3.4): un coefficiente di segno opposto viene riportato, non rimosso.
+
+**Risultato secondario, 2015 (test già osservato):**
+- PD media prevista da B0, B1 e B2 contro il 14,89% osservato, Brier e calibrazione per decili;
+- confronto con il 13,7% del LightGBM calibrato della Parte 1;
+- non entra nel criterio di successo.
+
+## 6. Cosa non cambia
+
+- Il LightGBM della Parte 1, la sua calibrazione e i suoi risultati restano quelli congelati con
+  `prereg-freeze`.
+- Nessuna scelta della Parte 2 modifica i risultati della Parte 1.
+- I risultati negativi della Parte 2 vengono riportati nel README e nel rapporto di validazione
+  quanto quelli positivi.
+
+## 7. Milestone
+
+| Milestone | Contenuto | Uso del test 2015 |
+|---|---|---|
+| P2-0 | Questo documento, commit e tag `prereg-v2-freeze` | nessuno |
+| P2-1 | Dati macro: `macro.py`, cache, test di assenza di look-ahead, copertura per serie | nessuno (solo dati macro) |
+| P2-2 | Stadio A: A2–A7 su train e validation, tuning, calibrazione, tempi | nessuno |
+| P2-3 | Stadio B: PD di base rolling-origin, backtest 2011–2014 | nessuno |
+| P2-4 | Valutazione sul 2015, una sola volta, dichiarata "test già osservato" | sì, una volta |
+| P2-5 | Sezioni "Parte 2" di README e rapporto, risultati negativi inclusi | — |
+
+## 8. Deviazioni
+
+_Nessuna al momento della redazione._
+
+## 9. Risultati
+
+_Da compilare dopo i milestone P2-1 … P2-4._
