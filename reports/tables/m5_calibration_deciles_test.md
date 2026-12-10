@@ -1,0 +1,54 @@
+# Calibration by decile of predicted PD (test)
+
+| bin | n | mean_pd | observed_rate | difference | model |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 28303 | 0.0380 | 0.0352 | 0.0028 | Benchmark (sub_grade) |
+| 1 | 28303 | 0.0643 | 0.0620 | 0.0023 | Benchmark (sub_grade) |
+| 2 | 28302 | 0.0804 | 0.0835 | -0.0031 | Benchmark (sub_grade) |
+| 3 | 28303 | 0.0953 | 0.1091 | -0.0138 | Benchmark (sub_grade) |
+| 4 | 28302 | 0.1120 | 0.1237 | -0.0117 | Benchmark (sub_grade) |
+| 5 | 28303 | 0.1332 | 0.1577 | -0.0245 | Benchmark (sub_grade) |
+| 6 | 28302 | 0.1446 | 0.1744 | -0.0298 | Benchmark (sub_grade) |
+| 7 | 28303 | 0.1711 | 0.2086 | -0.0375 | Benchmark (sub_grade) |
+| 8 | 28302 | 0.1878 | 0.2321 | -0.0442 | Benchmark (sub_grade) |
+| 9 | 28303 | 0.2151 | 0.3025 | -0.0873 | Benchmark (sub_grade) |
+| 0 | 28303 | 0.0387 | 0.0382 | 0.0005 | Scorecard (calibrated) |
+| 1 | 28303 | 0.0627 | 0.0680 | -0.0053 | Scorecard (calibrated) |
+| 2 | 28302 | 0.0804 | 0.0942 | -0.0138 | Scorecard (calibrated) |
+| 3 | 28303 | 0.0969 | 0.1078 | -0.0109 | Scorecard (calibrated) |
+| 4 | 28302 | 0.1135 | 0.1291 | -0.0156 | Scorecard (calibrated) |
+| 5 | 28303 | 0.1311 | 0.1475 | -0.0164 | Scorecard (calibrated) |
+| 6 | 28302 | 0.1510 | 0.1759 | -0.0249 | Scorecard (calibrated) |
+| 7 | 28303 | 0.1750 | 0.1955 | -0.0204 | Scorecard (calibrated) |
+| 8 | 28302 | 0.2077 | 0.2332 | -0.0255 | Scorecard (calibrated) |
+| 9 | 28303 | 0.2763 | 0.2993 | -0.0230 | Scorecard (calibrated) |
+| 0 | 28303 | 0.0344 | 0.0382 | -0.0038 | Scorecard (raw) |
+| 1 | 28303 | 0.0575 | 0.0680 | -0.0105 | Scorecard (raw) |
+| 2 | 28302 | 0.0749 | 0.0942 | -0.0193 | Scorecard (raw) |
+| 3 | 28303 | 0.0914 | 0.1078 | -0.0164 | Scorecard (raw) |
+| 4 | 28302 | 0.1082 | 0.1291 | -0.0209 | Scorecard (raw) |
+| 5 | 28303 | 0.1263 | 0.1475 | -0.0212 | Scorecard (raw) |
+| 6 | 28302 | 0.1468 | 0.1759 | -0.0291 | Scorecard (raw) |
+| 7 | 28303 | 0.1719 | 0.1955 | -0.0236 | Scorecard (raw) |
+| 8 | 28302 | 0.2062 | 0.2332 | -0.0270 | Scorecard (raw) |
+| 9 | 28303 | 0.2793 | 0.2993 | -0.0201 | Scorecard (raw) |
+| 0 | 28303 | 0.0286 | 0.0314 | -0.0028 | LightGBM (calibrated) |
+| 1 | 28303 | 0.0546 | 0.0601 | -0.0055 | LightGBM (calibrated) |
+| 2 | 28302 | 0.0752 | 0.0830 | -0.0079 | LightGBM (calibrated) |
+| 3 | 28303 | 0.0924 | 0.1027 | -0.0103 | LightGBM (calibrated) |
+| 4 | 28302 | 0.1111 | 0.1264 | -0.0154 | LightGBM (calibrated) |
+| 5 | 28303 | 0.1315 | 0.1476 | -0.0161 | LightGBM (calibrated) |
+| 6 | 28302 | 0.1565 | 0.1764 | -0.0200 | LightGBM (calibrated) |
+| 7 | 28303 | 0.1923 | 0.2010 | -0.0087 | LightGBM (calibrated) |
+| 8 | 28302 | 0.2267 | 0.2389 | -0.0122 | LightGBM (calibrated) |
+| 9 | 28303 | 0.2997 | 0.3210 | -0.0213 | LightGBM (calibrated) |
+| 0 | 28303 | 0.0281 | 0.0305 | -0.0024 | LightGBM (raw) |
+| 1 | 28303 | 0.0503 | 0.0613 | -0.0110 | LightGBM (raw) |
+| 2 | 28302 | 0.0676 | 0.0827 | -0.0151 | LightGBM (raw) |
+| 3 | 28303 | 0.0844 | 0.1026 | -0.0182 | LightGBM (raw) |
+| 4 | 28302 | 0.1022 | 0.1267 | -0.0246 | LightGBM (raw) |
+| 5 | 28303 | 0.1221 | 0.1477 | -0.0256 | LightGBM (raw) |
+| 6 | 28302 | 0.1454 | 0.1765 | -0.0311 | LightGBM (raw) |
+| 7 | 28303 | 0.1748 | 0.2008 | -0.0259 | LightGBM (raw) |
+| 8 | 28302 | 0.2172 | 0.2387 | -0.0215 | LightGBM (raw) |
+| 9 | 28303 | 0.3124 | 0.3211 | -0.0087 | LightGBM (raw) |

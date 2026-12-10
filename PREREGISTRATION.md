@@ -272,7 +272,29 @@ interpretabile di confronto.
   | LightGBM calibrato (principale) | 0,461 | 0,371 | 0,270 | 0,1122 |
 
   Le metriche di calibrazione sulla validation sono in-sample: il calibratore è stimato lì.
-- metriche test: _da compilare_
+- **Metriche test** (milestone 5, eseguito una sola volta dopo il commit di freeze `8d5a3f0751010b9c8a06056aa7239517ec84e2a5`,
+  tag `prereg-freeze`; hash dei modelli verificati identici a quelli del §12). Test 2015:
+  283.026 prestiti, tasso di default 14,89%. Tabelle in `reports/tables/m5_*.md`.
+
+  | Modello | AUC | Gini (IC 95% bootstrap) | KS | Brier | PD media | PSI PD train→test |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Benchmark `sub_grade` | 0,678 | 0,357 (0,351–0,362) | 0,262 | 0,1216 | 12,4% | 0,034 |
+  | Scorecard (calibrata) | 0,670 | 0,340 (0,334–0,345) | 0,247 | 0,1212 | 13,3% | 0,015 |
+  | LightGBM non calibrato | 0,688 | 0,376 (0,371–0,381) | 0,272 | 0,1199 | 13,0% | 0,011 |
+  | **LightGBM calibrato (principale)** | **0,688** | **0,375 (0,370–0,381)** | **0,272** | **0,1196** | **13,7%** | **0,011** |
+
+  - **Discriminazione:** il LightGBM tiene sul test il Gini della validation (0,375 contro 0,371).
+    La scorecard (0,340) è **sotto il benchmark** sul test, mentre sulla validation era sopra di
+    0,008: risultato negativo per la scorecard. Il benchmark migliora ancora (0,277 train, 0,318
+    validation, 0,357 test).
+  - **Calibrazione:** tutti i modelli **sottostimano** il tasso del 2015. LightGBM calibrato: PD
+    media 13,7% contro 14,9% osservato (−1,2 punti); sottostima in tutti e 10 i decili, da −0,3
+    punti nel decile più basso a −2,1 nel più alto. Scorecard −1,6 punti, benchmark −2,5 (−8,7 nel
+    decile più rischioso). È il drift del tasso di default previsto al §2: come stabilito, la
+    calibrazione non viene corretta dopo aver visto il test.
+  - **Stabilità:** PSI della PD tra train e test sotto 0,1 per tutti i modelli (stabile); tra
+    train e validation 0,008 per il LightGBM.
+  - Bootstrap: 1.000 ricampionamenti validi su 1.000, seed 42, intervalli percentili.
 - PSI: _da compilare_
 
 ## 9. Criterio di successo
@@ -280,7 +302,16 @@ interpretabile di confronto.
 Gini sul test del modello principale **>** Gini del benchmark `sub_grade`, **con** intervallo
 bootstrap al 95% della differenza (1.000 ricampionamenti) che **non include 0**.
 
-**Risultato:** _da compilare_ (superato / non superato)
+**Risultato: SUPERATO** (valutazione unica sul test, dopo il commit di freeze `8d5a3f0751010b9c8a06056aa7239517ec84e2a5`).
+
+| Confronto (Gini test, bootstrap accoppiato, 1.000 ricampionamenti) | Differenza | IC 95% | Criterio |
+|---|---:|---:|---|
+| **LightGBM calibrato − benchmark `sub_grade`** (modello principale) | **+0,0186** | **+0,0141 – +0,0235** | **superato** |
+| Scorecard calibrata − benchmark `sub_grade` (secondario) | −0,0171 | −0,0219 – −0,0115 | non superato |
+
+Il margine del modello principale è piccolo in valore assoluto (circa 2 punti di Gini, contro i 5
+della validation) ma l'intervallo non include 0. La scorecard, che non usa le variabili del lender,
+è significativamente peggiore del `sub_grade` sul test: il risultato va riportato come negativo.
 
 ## 10. Deviazioni dalla pre-registrazione
 
@@ -326,8 +357,9 @@ da non attribuire al repository una cronologia diversa da quella reale.
 | 2026-12-10 | Scritte nel file, **prima di stimare qualunque modello**: le decisioni post-EDA (§6.1), le regole di tuning, calibrazione e scelta del modello principale (§7.1) e le deviazioni D1–D2 (§10). |
 | 2026-12-10 | Training del Milestone 4 (solo train e validation). Aggiunti al file i risultati del §7 e le metriche train/validation del §8; dichiarato il modello principale. |
 | 2026-12-10 | Commit del Milestone 4, che contiene **insieme** le regole, le deviazioni e i risultati: le regole e le deviazioni del §6.1, §7.1 e §10 sono quindi state committate **dopo** il training, nello stesso giorno. Il repository non prova da solo che siano state scritte prima: lo dichiaro qui. |
-| 2026-12-10 | Freeze: protocollo del test (§12), hash dei modelli e commit "Freeze pre-registration before test evaluation" con il tag `prereg-freeze`. Nessun calcolo sul test prima di questo commit. |
 | 2026-12-10 | Prima del freeze: riformulata la frase di D2 sui modelli valutati sul test ("solo il modello principale" → "solo i modelli B1; mai i modelli B2"), per renderla coerente con il §8, che prevede metriche sul test per tutti i modelli. Nessun dato di test era stato calcolato. |
+| 2026-12-10 | Freeze: protocollo del test (§12), hash dei modelli e commit "Freeze pre-registration before test evaluation" con il tag `prereg-freeze`. Nessun calcolo sul test prima di questo commit. |
+| 2026-12-10 | Milestone 5: valutazione unica sul test con `make final` dopo il commit di freeze `8d5a3f0751010b9c8a06056aa7239517ec84e2a5`; hash dei modelli verificati. Risultati aggiunti al §8 e al §9; nessuna modifica a modelli, feature o soglie. |
 
 ## 12. Protocollo di valutazione sul test (congelato il 2026-12-10)
 
