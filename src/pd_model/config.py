@@ -287,3 +287,20 @@ PSI_STABLE: float = 0.10
 PSI_UNSTABLE: float = 0.25
 
 N_BOOTSTRAP: int = 1_000
+
+# --------------------------------------------------------------------------
+# Test evaluation (milestone 5)
+# --------------------------------------------------------------------------
+# Main model declared at the end of milestone 4 (PREREGISTRATION.md, section 7).
+MAIN_MODEL: str = "gbm"
+# SHA-256 of the frozen artifacts, written by ``python -m pd_model.freeze``
+# and checked by ``python -m pd_model.evaluate --final``.
+FREEZE_FILE: Path = REPORTS_DIR / "prereg_freeze.json"
+FROZEN_ARTIFACTS: tuple[Path, ...] = (
+    MODELS_DIR / "benchmark.joblib",
+    MODELS_DIR / "scorecard.joblib",
+    MODELS_DIR / "gbm.joblib",
+    FEATURES_PARQUET,
+)
+# Written by the final evaluation; its presence blocks a second run on the test set.
+FINAL_MARKER: Path = MODELS_DIR / "final_evaluation_done.json"

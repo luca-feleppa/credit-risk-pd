@@ -326,4 +326,57 @@ da non attribuire al repository una cronologia diversa da quella reale.
 | 2026-12-10 | Scritte nel file, **prima di stimare qualunque modello**: le decisioni post-EDA (§6.1), le regole di tuning, calibrazione e scelta del modello principale (§7.1) e le deviazioni D1–D2 (§10). |
 | 2026-12-10 | Training del Milestone 4 (solo train e validation). Aggiunti al file i risultati del §7 e le metriche train/validation del §8; dichiarato il modello principale. |
 | 2026-12-10 | Commit del Milestone 4, che contiene **insieme** le regole, le deviazioni e i risultati: le regole e le deviazioni del §6.1, §7.1 e §10 sono quindi state committate **dopo** il training, nello stesso giorno. Il repository non prova da solo che siano state scritte prima: lo dichiaro qui. |
+| 2026-12-10 | Freeze: protocollo del test (§12), hash dei modelli e commit "Freeze pre-registration before test evaluation" con il tag `prereg-freeze`. Nessun calcolo sul test prima di questo commit. |
 | 2026-12-10 | Prima del freeze: riformulata la frase di D2 sui modelli valutati sul test ("solo il modello principale" → "solo i modelli B1; mai i modelli B2"), per renderla coerente con il §8, che prevede metriche sul test per tutti i modelli. Nessun dato di test era stato calcolato. |
+
+## 12. Protocollo di valutazione sul test (congelato il 2026-12-10)
+
+Fissato prima di qualunque calcolo sul test 2015. Dopo il commit di freeze (tag `prereg-freeze`) non
+si cambiano modelli, feature, soglie o metriche.
+
+**Modelli valutati** (tutti stimati al milestone 4, B1):
+
+| Modello | PD valutata | Ruolo |
+|---|---|---|
+| Benchmark `sub_grade` | tasso di default del train per sub_grade | benchmark |
+| Scorecard | PD calibrata (Platt); anche la PD non calibrata, come informazione | confronto secondario |
+| **LightGBM** | **PD calibrata (isotonic)**; anche la PD non calibrata, come informazione | **modello principale** |
+
+I modelli B2 non vengono valutati sul test.
+
+**Integrità dei modelli.** Gli hash SHA-256 dei file valutati sono in `reports/prereg_freeze.json`.
+`python -m pd_model.evaluate --final` rifiuta di partire se un file è diverso e rifiuta una seconda
+esecuzione.
+
+| File | SHA-256 |
+|---|---|
+| `benchmark.joblib` | `e2bfe2fb76c1b3acc55efa7ca3424ba79c1d7ce5ec4022fd2611375cc3b1991a` |
+| `scorecard.joblib` | `e9a22e60539d860bfc40a235032698e7e4bd173998f525b5f81bf6a7ffb0e155` |
+| `gbm.joblib` | `f3653c1684c985ce523f41c13a8126b1f92317429c5c14e3b106fb3407ec8dae` |
+| `loans_features.parquet` | `bea5d33a9b9d22c7d7d47286bce3e1085258535c7f77a702058907535953d1d5` |
+
+**Metriche sul test** (283.026 prestiti emessi nel 2015), per ogni modello:
+- AUC, Gini = 2·AUC − 1, KS, Brier.
+- Calibrazione per decili della PD prevista (PD media prevista contro tasso osservato in ciascun
+  decile) e PD media del portafoglio contro tasso osservato. La tabella per grade è solo
+  descrittiva: non è un test di calibrazione.
+- PSI della PD di ogni modello tra train e test (10 bin sui quantili del train, più un bin per i
+  mancanti; soglie 0,10 e 0,25). Il PSI delle variabili tra train e test, che non usa il target, è
+  già stato calcolato nell'EDA (`reports/tables/eda_psi.md`) e non viene ricalcolato.
+
+**Bootstrap.**
+- 1.000 ricampionamenti con reinserimento dei prestiti del test, seed 42, intervalli percentili al
+  95%. I ricampionamenti con una sola classe vengono scartati e contati.
+- IC del Gini (e dell'AUC = (Gini + 1) / 2) di ogni modello.
+- IC della differenza di Gini **accoppiata** tra LightGBM calibrato e benchmark: gli stessi
+  ricampionamenti per i due modelli. La stessa differenza per la scorecard è riportata come
+  informazione secondaria.
+
+**Criterio di successo (§9), applicato solo al modello principale:** superato se e solo se
+Gini_test(LightGBM calibrato) − Gini_test(benchmark) > 0 **e** l'estremo inferiore dell'IC al 95%
+della differenza accoppiata è > 0. In tutti gli altri casi il criterio non è superato, e il
+risultato viene riportato come negativo, senza modificare il modello.
+
+**Esecuzione:** una sola volta, con `make final` (`python -m pd_model.evaluate --final`, poi
+`python -m pd_model.report`). I risultati vanno nel §8 e nel §9 citando l'hash del commit di freeze.
+

@@ -1,4 +1,4 @@
-.PHONY: all data eda features train evaluate final report test lint
+.PHONY: all data eda features train evaluate freeze final report test lint
 
 all: data eda features train evaluate report
 
@@ -20,9 +20,14 @@ train:
 evaluate:
 	uv run python -m pd_model.evaluate
 
-# Test set: run once, at milestone 5 only.
+# Before milestone 5: SHA-256 of models and features (written once).
+freeze:
+	uv run python -m pd_model.freeze
+
+# Test set: run once, at milestone 5 only (refuses to run twice or on changed models).
 final:
 	uv run python -m pd_model.evaluate --final
+	uv run python -m pd_model.report
 
 report:
 	uv run python -m pd_model.explain

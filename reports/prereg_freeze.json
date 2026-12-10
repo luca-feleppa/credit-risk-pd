@@ -1,0 +1,9 @@
+{
+  "main_model": "gbm",
+  "sha256": {
+    "benchmark.joblib": "e2bfe2fb76c1b3acc55efa7ca3424ba79c1d7ce5ec4022fd2611375cc3b1991a",
+    "scorecard.joblib": "e9a22e60539d860bfc40a235032698e7e4bd173998f525b5f81bf6a7ffb0e155",
+    "gbm.joblib": "f3653c1684c985ce523f41c13a8126b1f92317429c5c14e3b106fb3407ec8dae",
+    "loans_features.parquet": "bea5d33a9b9d22c7d7d47286bce3e1085258535c7f77a702058907535953d1d5"
+  }
+}

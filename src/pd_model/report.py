@@ -26,6 +26,7 @@ from pd_model.evaluate import (  # noqa: E402
     calibration_table,
     gini,
     pd_by_group,
+    psi_label,
 )
 
 TABLES_DIR: Path = config.REPORTS_DIR / "tables"
@@ -181,6 +182,76 @@ def choose_main_model(validation: dict[str, dict[str, float]],
     return main_model, table
 
 
+def final_tables(
+    metrics: dict, preds: pd.DataFrame, tables_dir: Path = TABLES_DIR, n_bins: int = 10
+) -> dict[str, pd.DataFrame]:
+    """Milestone-5 tables from the ``--final`` outputs; written as markdown in ``tables_dir``.
+
+    - ``m5_metrics_all_splits``: AUC, Gini, KS, Brier, mean PD and default rate;
+    - ``m5_calibration_deciles_test``: mean predicted PD vs observed rate per decile of PD;
+    - ``m5_mean_pd_vs_observed_test``: portfolio mean PD vs observed default rate;
+    - ``m5_psi_score``: PSI of each model's PD from train to validation and test;
+    - ``m5_bootstrap_gini_test``: 95% bootstrap CI of Gini (and AUC) of every model;
+    - ``m5_success_criterion``: paired bootstrap of the Gini gap vs the benchmark.
+    """
+    test = preds[preds[SPLIT_COL] == "test"]
+    y = test[config.TARGET].to_numpy()
+    pd_cols = [c for c in test.columns if c.startswith("pd_")]
+    label = {c: MODEL_LABELS.get(c[3:], c[3:]) for c in pd_cols}
+
+    deciles = pd.concat(
+        [calibration_table(y, test[c].to_numpy(), n_bins).assign(model=label[c]) for c in pd_cols],
+        ignore_index=True,
+    )
+    m_test = metrics["metrics"]["test"]
+    mean_pd = pd.DataFrame([
+        {"model": MODEL_LABELS.get(m, m), "mean_pd": v["mean_pd"],
+         "observed_rate": v["default_rate"], "difference": v["mean_pd"] - v["default_rate"]}
+        for m, v in m_test.items()
+    ])
+    psi_rows = []
+    for m in m_test:
+        row = {"model": MODEL_LABELS.get(m, m)}
+        for split in ("validation", "test"):
+            value = metrics["psi_score"].get(split, {}).get(m, float("nan"))
+            row[f"psi_train_{split}"] = value
+            row[f"label_{split}"] = psi_label(value)
+        psi_rows.append(row)
+    final = metrics["final"]
+    boot = pd.DataFrame([
+        {"model": MODEL_LABELS.get(m, m), "gini": r["point"], "gini_low": r["low"],
+         "gini_high": r["high"], "auc": (r["point"] + 1) / 2, "auc_low": r["auc_low"],
+         "auc_high": r["auc_high"], "n_boot": r["n_boot"]}
+        for m, r in final["bootstrap_gini"].items()
+    ])
+    criterion = pd.DataFrame([
+        {"comparison": f"{MODEL_LABELS.get(m, m)} - Benchmark (sub_grade)",
+         "main_model": r["is_main_model"], "gini_difference": r["point"], "ci_low": r["low"],
+         "ci_high": r["high"], "n_boot": r["n_boot"], "criterion_met": r["success"]}
+        for m, r in final["gini_vs_benchmark"].items()
+    ])
+    tables = {
+        "m5_metrics_all_splits": metrics_table(metrics["metrics"]),
+        "m5_calibration_deciles_test": deciles,
+        "m5_mean_pd_vs_observed_test": mean_pd,
+        "m5_psi_score": pd.DataFrame(psi_rows),
+        "m5_bootstrap_gini_test": boot,
+        "m5_success_criterion": criterion,
+    }
+    titles = {
+        "m5_metrics_all_splits": "Metrics on train, validation and test (test used once)",
+        "m5_calibration_deciles_test": "Calibration by decile of predicted PD (test)",
+        "m5_mean_pd_vs_observed_test": "Mean predicted PD vs observed default rate (test)",
+        "m5_psi_score": "PSI of each model's PD from train (thresholds 0.10 / 0.25)",
+        "m5_bootstrap_gini_test": "Bootstrap 95% CI of Gini and AUC (test, percentile)",
+        "m5_success_criterion": "Pre-registered success criterion: paired bootstrap of the "
+                                "Gini gap vs sub_grade (test)",
+    }
+    for name, table in tables.items():
+        write_markdown_table(table, tables_dir / f"{name}.md", titles[name])
+    return tables
+
+
 def main() -> None:
     """Build figures and tables from ``evaluate`` outputs."""
     preds = pd.read_parquet(MODELS_DIR / "predictions.parquet")
@@ -196,6 +267,8 @@ def main() -> None:
             main_model, choice = choose_main_model(metrics["metrics"]["validation"])
             write_markdown_table(choice, TABLES_DIR / "m4_main_model.md",
                                  f"Main model by the pre-registered rule: {main_model}")
+    if sample == "test":
+        final_tables(metrics, preds)
     df = preds[preds[SPLIT_COL] == sample]
     y = df[config.TARGET].to_numpy()
     curves = {

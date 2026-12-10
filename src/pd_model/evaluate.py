@@ -10,9 +10,10 @@ milestone-5 guard: no development choice may depend on it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -172,9 +173,11 @@ class BootstrapResult:
     level: float = 0.95
 
 
-def _bootstrap_indices(n: int, n_boot: int, seed: int) -> np.ndarray:
+def _bootstrap_indices(n: int, n_boot: int, seed: int) -> Iterator[np.ndarray]:
+    """Resampled row indices, one resample at a time (same seed = same resamples)."""
     rng = np.random.default_rng(seed)
-    return rng.integers(0, n, size=(n_boot, n))
+    for _ in range(n_boot):
+        yield rng.integers(0, n, size=n)
 
 
 def _percentile_ci(stats: np.ndarray, level: float) -> tuple[float, float]:
@@ -329,17 +332,73 @@ def _load_models() -> dict[str, object]:
     return models
 
 
-def _final_tests(y: np.ndarray, preds: dict[str, np.ndarray]) -> dict[str, dict]:
-    """Bootstrap CIs on the test set and the pre-registered success criterion."""
-    out: dict[str, dict] = {"bootstrap_gini": {}, "gini_vs_benchmark": {}}
+def success_criterion(diff: BootstrapResult) -> bool:
+    """Pre-registered criterion: Gini(model) > Gini(benchmark) and 95% CI of the gap above 0."""
+    return bool(diff.point > 0 and diff.low > 0)
+
+
+def _final_tests(
+    y: np.ndarray, preds: dict[str, np.ndarray], n_boot: int = config.N_BOOTSTRAP
+) -> dict[str, dict]:
+    """Bootstrap CIs on the test set and the pre-registered success criterion.
+
+    Every model gets a percentile CI of its Gini (and of its AUC, which is
+    ``(Gini + 1) / 2``). The paired difference against the benchmark uses the
+    same resamples for both models. The success criterion applies to the main
+    model (``config.MAIN_MODEL``); the scorecard comparison is secondary.
+    """
+    out: dict[str, dict] = {"bootstrap_gini": {}, "gini_vs_benchmark": {},
+                            "main_model": config.MAIN_MODEL}
     for name, p in preds.items():
-        out["bootstrap_gini"][name] = asdict(bootstrap_metric(y, p, gini))
+        res = asdict(bootstrap_metric(y, p, gini, n_boot=n_boot))
+        res["auc_low"], res["auc_high"] = (res["low"] + 1) / 2, (res["high"] + 1) / 2
+        out["bootstrap_gini"][name] = res
     if "benchmark" in preds:
-        for name in ("scorecard", "gbm"):
+        for name in ("gbm", "scorecard"):
             if name in preds:
-                res = bootstrap_gini_difference(y, preds[name], preds["benchmark"])
-                out["gini_vs_benchmark"][name] = {**asdict(res), "success": res.low > 0}
+                res = bootstrap_gini_difference(y, preds[name], preds["benchmark"], n_boot=n_boot)
+                out["gini_vs_benchmark"][name] = {
+                    **asdict(res),
+                    "success": success_criterion(res),
+                    "is_main_model": name == config.MAIN_MODEL,
+                }
     return out
+
+
+def sha256(path: Path) -> str:
+    """SHA-256 of a file, read in 1 MiB blocks."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_frozen_artifacts(
+    freeze_file: Path = config.FREEZE_FILE,
+    artifacts: tuple[Path, ...] = config.FROZEN_ARTIFACTS,
+) -> dict[str, str]:
+    """Check that models and features are byte-identical to those frozen before the test.
+
+    Raises:
+        RuntimeError: if the freeze file is missing or any hash differs.
+    """
+    if not Path(freeze_file).exists():
+        raise RuntimeError(f"No freeze file {freeze_file}: freeze the pre-registration first")
+    frozen = json.loads(Path(freeze_file).read_text(encoding="utf-8"))["sha256"]
+    current = {Path(a).name: sha256(a) for a in artifacts}
+    changed = [name for name, h in current.items() if frozen.get(name) != h]
+    if changed:
+        raise RuntimeError(f"Artifacts changed after the freeze: {changed}")
+    return current
+
+
+def guard_single_final_run(marker: Path = config.FINAL_MARKER) -> None:
+    """Refuse a second evaluation on the test set."""
+    if Path(marker).exists():
+        raise RuntimeError(
+            f"The test set has already been evaluated ({marker}); it is used only once."
+        )
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -350,6 +409,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     if args.final:
+        guard_single_final_run()
+        verified = verify_frozen_artifacts()
         warnings.warn(
             "FINAL EVALUATION: the test set is used now. It must be used once; "
             "no model change is allowed after reading these results.",
@@ -384,6 +445,10 @@ def main(argv: list[str] | None = None) -> None:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     pd.concat(frames, ignore_index=True).to_parquet(MODELS_DIR / "predictions.parquet")
     (MODELS_DIR / "metrics.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    if args.final:
+        config.FINAL_MARKER.write_text(
+            json.dumps({"verified_sha256": verified}, indent=2), encoding="utf-8"
+        )
     print(json.dumps(results["metrics"], indent=2))
 
 
