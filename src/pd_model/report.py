@@ -17,6 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.ticker import PercentFormatter  # noqa: E402
 from sklearn.metrics import roc_curve  # noqa: E402
 
 from pd_model import config  # noqa: E402
@@ -38,6 +39,17 @@ MODEL_LABELS: dict[str, str] = {
     "gbm_raw": "LightGBM (raw)",
     "gbm": "LightGBM (calibrated)",
 }
+
+# One fixed colour per model, whatever the chart or the subset of models shown.
+MODEL_COLORS: dict[str, str] = {
+    "benchmark": "#7f7f7f",
+    "scorecard": "#d97a1e",
+    "scorecard_raw": "#d97a1e",
+    "gbm": "#2b6cb0",
+    "gbm_raw": "#2b6cb0",
+}
+# Prefix of the figures that use the test set (milestone 5 onwards).
+TEST_FIGURE_PREFIX: str = "m5_"
 
 
 def _style(ax: plt.Axes) -> None:
@@ -61,7 +73,8 @@ def plot_roc(curves: dict[str, tuple[np.ndarray, np.ndarray]], path: Path, sampl
     for name, (y, p) in curves.items():
         fpr, tpr, _ = roc_curve(y, p)
         ginis[name] = gini(y, p)
-        ax.plot(fpr, tpr, label=f"{MODEL_LABELS.get(name, name)}  Gini {ginis[name]:.3f}")
+        ax.plot(fpr, tpr, color=MODEL_COLORS.get(name), linewidth=2,
+                label=f"{MODEL_LABELS.get(name, name)}  Gini {ginis[name]:.3f}")
     ax.plot([0, 1], [0, 1], color="grey", linestyle="--", linewidth=0.8)
     best = max(ginis, key=ginis.get)
     ax.set_title(f"{MODEL_LABELS.get(best, best)} ranks best on {sample}")
@@ -108,22 +121,154 @@ def default_rate_by(df: pd.DataFrame, by: str, target: str = config.TARGET) -> p
     return table.reset_index()
 
 
-def plot_default_rate(df: pd.DataFrame, by: str, path: Path, target: str = config.TARGET) -> Path:
+def _level(v: object) -> str:
+    """Group label for titles: 2010.0 -> '2010'."""
+    if isinstance(v, (int, float, np.integer, np.floating)) and float(v).is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def plot_default_rate(
+    df: pd.DataFrame, by: str, path: Path, target: str = config.TARGET, sample: str = ""
+) -> Path:
     """Bar chart of the observed default rate per value of ``by`` (e.g. issue year, grade)."""
     table = default_rate_by(df, by, target)
     fig, ax = plt.subplots(figsize=(7, 4))
     ax.bar(table[by].astype(str), table["default_rate"], color="#3b6ea5")
-    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+    ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=None))
     lo = table.loc[table["default_rate"].idxmin()]
     hi = table.loc[table["default_rate"].idxmax()]
+    where = f" on {sample}" if sample else ""
     ax.set_title(
-        f"Default rate ranges from {lo['default_rate']:.1%} ({lo[by]}) "
-        f"to {hi['default_rate']:.1%} ({hi[by]})"
+        f"Default rate{where} ranges from {lo['default_rate']:.1%} ({_level(lo[by])}) "
+        f"to {hi['default_rate']:.1%} ({_level(hi[by])})"
     )
     ax.set_xlabel(by)
     ax.set_ylabel("Observed default rate")
     _style(ax)
     return save_figure(fig, path)
+
+
+def vintage_table(preds: pd.DataFrame, model: str = config.MAIN_MODEL) -> pd.DataFrame:
+    """Observed default rate and mean predicted PD of ``model`` per issue year."""
+    year = pd.to_datetime(preds[config.DATE_COL]).dt.year.rename("issue_year")
+    grouped = preds.groupby([year, preds[SPLIT_COL]], observed=True)
+    table = grouped.agg(n=(config.TARGET, "size"), observed_rate=(config.TARGET, "mean"),
+                        mean_pd=(f"pd_{model}", "mean"))
+    return table.reset_index()
+
+
+def plot_vintage_pd(table: pd.DataFrame, path: Path, model: str = config.MAIN_MODEL) -> Path:
+    """Observed default rate vs mean predicted PD by vintage, with the set of each year."""
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    years = table["issue_year"].astype(int).to_numpy()
+    ax.plot(years, table["observed_rate"], color="#1a1a1a", marker="o", linewidth=2,
+            label="Observed default rate")
+    ax.plot(years, table["mean_pd"], color=MODEL_COLORS.get(model), marker="o", linewidth=2,
+            linestyle="--", label=f"Mean predicted PD, {MODEL_LABELS.get(model, model)}")
+    for split, shade in (("validation", 0.06), ("test", 0.12)):
+        yrs = table.loc[table[SPLIT_COL] == split, "issue_year"].astype(int)
+        if len(yrs):
+            ax.axvspan(yrs.min() - 0.5, yrs.max() + 0.5, color="grey", alpha=shade, linewidth=0)
+            ax.text(yrs.mean(), 0.005, split, ha="center", fontsize=8, color="#444444")
+    ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=None))
+    ax.set_ylim(0, max(table["observed_rate"].max(), table["mean_pd"].max()) * 1.15)
+    ax.set_xticks(years)
+    last = table.iloc[-1]
+    gap = last["mean_pd"] - last["observed_rate"]
+    ax.set_title(f"The model under-predicts the {int(last['issue_year'])} vintage by "
+                 f"{abs(gap) * 100:.1f} points ({last['mean_pd']:.1%} vs "
+                 f"{last['observed_rate']:.1%} observed)", fontsize=10)
+    ax.set_xlabel("Issue year")
+    ax.set_ylabel("Default rate")
+    ax.legend(loc="upper left", fontsize=8, frameon=False)
+    _style(ax)
+    return save_figure(fig, path)
+
+
+def plot_gini_intervals(boot: pd.DataFrame, criterion: pd.DataFrame, path: Path) -> Path:
+    """Test Gini with 95% bootstrap CI per model, and the paired gap vs the benchmark."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.6),
+                                   gridspec_kw={"width_ratios": [1.2, 1]})
+    names = {v: k for k, v in MODEL_LABELS.items()}
+    rows = boot[~boot["model"].str.contains("raw")].sort_values("gini")
+    for i, r in enumerate(rows.itertuples()):
+        color = MODEL_COLORS.get(names.get(r.model, ""), "#333333")
+        ax1.plot([r.gini_low, r.gini_high], [i, i], color=color, linewidth=2)
+        ax1.plot(r.gini, i, "o", color=color, markersize=8)
+        ax1.text(r.gini_high + 0.002, i, f"{r.gini:.3f}", va="center", fontsize=8)
+    ax1.set_yticks(range(len(rows)), rows["model"])
+    ax1.set_xlabel("Gini on test (95% bootstrap CI)")
+    ax1.set_xlim(rows["gini_low"].min() - 0.01, rows["gini_high"].max() + 0.015)
+    ax1.set_title("Gini by model", fontsize=10)
+    crit = criterion.sort_values("main_model")
+    for i, r in enumerate(crit.itertuples()):
+        color = MODEL_COLORS["gbm"] if r.main_model else MODEL_COLORS["scorecard"]
+        ax2.plot([r.ci_low, r.ci_high], [i, i], color=color, linewidth=2)
+        ax2.plot(r.gini_difference, i, "o", color=color, markersize=8)
+        ax2.text(r.gini_difference, i + 0.15, f"{r.gini_difference:+.3f}", ha="center",
+                 fontsize=8)
+    ax2.axvline(0, color="#1a1a1a", linewidth=1)
+    ax2.set_yticks(range(len(crit)),
+                   [c.split(" - ")[0].replace(" (calibrated)", "") for c in crit["comparison"]])
+    ax2.set_ylim(-0.6, len(crit) - 0.4)
+    ax2.set_xlabel("Gini gap vs sub_grade (paired, 95% CI)")
+    ax2.set_title("Gap vs benchmark", fontsize=10)
+    main = criterion[criterion["main_model"]].iloc[0]
+    verdict = "met" if main["criterion_met"] else "not met"
+    fig.suptitle(f"Success criterion {verdict}: LightGBM beats sub_grade by "
+                 f"{main['gini_difference']:+.3f} Gini (CI {main['ci_low']:+.3f} to "
+                 f"{main['ci_high']:+.3f})", fontsize=10)
+    for ax in (ax1, ax2):
+        _style(ax)
+        ax.grid(axis="y", visible=False)
+    return save_figure(fig, path)
+
+
+def gini_by_group(df: pd.DataFrame, models: list[str], by: str = "grade",
+                  min_defaults: int = 30) -> pd.DataFrame:
+    """Gini of each model's PD within each group (e.g. within grade).
+
+    Groups with fewer than ``min_defaults`` defaults or non-defaults are left out.
+    Within a grade the benchmark can only rank by sub_grade, so this measures how
+    much each model separates borrowers that the lender put in the same class.
+    """
+    rows = []
+    for level, g in df.groupby(by, observed=True):
+        y = g[config.TARGET].to_numpy()
+        if min(y.sum(), len(y) - y.sum()) < min_defaults:
+            continue
+        row = {by: level, "n": len(g), "default_rate": y.mean()}
+        row.update({m: gini(y, g[f"pd_{m}"].to_numpy()) for m in models})
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def rejection_table(df: pd.DataFrame, models: list[str],
+                    shares: tuple[float, ...] = (0.05, 0.10, 0.20)) -> pd.DataFrame:
+    """Defaults avoided if the riskiest ``share`` of loans by each model were declined.
+
+    For each share and model: the default rate among the declined loans, the share
+    of all defaults they contain, and the default rate of the accepted portfolio.
+    Ties at the cut-off are broken by row order (stable sort), so exactly
+    ``round(share * n)`` loans are declined.
+    """
+    y = df[config.TARGET].to_numpy()
+    n, total = len(y), y.sum()
+    rows = []
+    for share in shares:
+        k = int(round(share * n))
+        for m in models:
+            order = np.argsort(-df[f"pd_{m}"].to_numpy(), kind="stable")
+            declined = y[order[:k]]
+            rows.append({
+                "declined_share": share, "model": MODEL_LABELS.get(m, m), "declined": k,
+                "defaults_declined": int(declined.sum()),
+                "default_rate_declined": declined.mean(),
+                "share_of_all_defaults": declined.sum() / total,
+                "default_rate_accepted": (total - declined.sum()) / (n - k),
+            })
+    return pd.DataFrame(rows)
 
 
 def metrics_table(metrics: dict[str, dict[str, dict[str, float]]]) -> pd.DataFrame:
@@ -267,8 +412,20 @@ def main() -> None:
             main_model, choice = choose_main_model(metrics["metrics"]["validation"])
             write_markdown_table(choice, TABLES_DIR / "m4_main_model.md",
                                  f"Main model by the pre-registered rule: {main_model}")
+    prefix = TEST_FIGURE_PREFIX if sample == "test" else ""
     if sample == "test":
-        final_tables(metrics, preds)
+        tables = final_tables(metrics, preds)
+        plot_gini_intervals(tables["m5_bootstrap_gini_test"], tables["m5_success_criterion"],
+                            config.FIGURES_DIR / f"{prefix}gini_bootstrap_test.png")
+        plot_vintage_pd(vintage_table(preds),
+                        config.FIGURES_DIR / f"{prefix}default_rate_by_vintage.png")
+        test = preds[preds[SPLIT_COL] == "test"]
+        models = ["benchmark", "scorecard", "gbm"]
+        write_markdown_table(gini_by_group(test, models), TABLES_DIR / "m6_gini_by_grade_test.md",
+                             "Gini within grade (test): ranking among loans of the same grade")
+        write_markdown_table(rejection_table(test, models),
+                             TABLES_DIR / "m6_rejection_test.md",
+                             "Declining the riskiest loans by each score (test, illustrative)")
     df = preds[preds[SPLIT_COL] == sample]
     y = df[config.TARGET].to_numpy()
     curves = {
@@ -276,11 +433,12 @@ def main() -> None:
         for c in df.columns
         if c.startswith("pd_") and not c.endswith("_raw")
     }
-    plot_roc(curves, config.FIGURES_DIR / f"roc_{sample}.png", sample)
+    plot_roc(curves, config.FIGURES_DIR / f"{prefix}roc_{sample}.png", sample)
     for name in ("scorecard", "gbm"):
         if {f"pd_{name}_raw", f"pd_{name}"} <= set(df.columns):
             plot_calibration(y, df[f"pd_{name}_raw"].to_numpy(), df[f"pd_{name}"].to_numpy(),
-                             config.FIGURES_DIR / f"calibration_{name}_{sample}.png", sample,
+                             config.FIGURES_DIR / f"{prefix}calibration_{name}_{sample}.png",
+                             sample,
                              model=MODEL_LABELS.get(name, name).split(" (")[0])
     if "grade" in df.columns:
         by_grade = []
@@ -291,10 +449,14 @@ def main() -> None:
                              TABLES_DIR / f"pd_by_grade_{sample}.md",
                              f"Mean predicted PD vs observed default rate by grade ({sample})")
 
-    preds["issue_year"] = pd.to_datetime(preds[config.DATE_COL]).dt.year
-    plot_default_rate(preds, "issue_year", config.FIGURES_DIR / "default_rate_by_vintage.png")
-    if "grade" in preds.columns:
-        plot_default_rate(preds, "grade", config.FIGURES_DIR / "default_rate_by_grade.png")
+    # Descriptive charts that use the target: train only, as in the EDA (milestone 3).
+    train = preds[preds[SPLIT_COL] == "train"].copy()
+    train["issue_year"] = pd.to_datetime(train[config.DATE_COL]).dt.year
+    plot_default_rate(train, "issue_year", config.FIGURES_DIR / "default_rate_by_vintage.png",
+                      sample="train")
+    if "grade" in train.columns:
+        plot_default_rate(train, "grade", config.FIGURES_DIR / "default_rate_by_grade.png",
+                          sample="train")
 
 
 if __name__ == "__main__":

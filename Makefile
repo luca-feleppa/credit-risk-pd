@@ -27,11 +27,14 @@ freeze:
 # Test set: run once, at milestone 5 only (refuses to run twice or on changed models).
 final:
 	uv run python -m pd_model.evaluate --final
-	uv run python -m pd_model.report
+	$(MAKE) report
 
+# Figures and tables. After `make final` they cover the test set (m5_*, m6_* files);
+# SHAP runs on test loans only once the single test evaluation has been done.
+FINAL_DONE := $(wildcard data/models/final_evaluation_done.json)
 report:
-	uv run python -m pd_model.explain
 	uv run python -m pd_model.report
+	uv run python -m pd_model.explain $(if $(FINAL_DONE),--final,)
 
 test:
 	uv run pytest

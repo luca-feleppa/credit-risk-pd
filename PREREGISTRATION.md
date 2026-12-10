@@ -360,6 +360,7 @@ da non attribuire al repository una cronologia diversa da quella reale.
 | 2026-12-10 | Prima del freeze: riformulata la frase di D2 sui modelli valutati sul test ("solo il modello principale" → "solo i modelli B1; mai i modelli B2"), per renderla coerente con il §8, che prevede metriche sul test per tutti i modelli. Nessun dato di test era stato calcolato. |
 | 2026-12-10 | Freeze: protocollo del test (§12), hash dei modelli e commit "Freeze pre-registration before test evaluation" con il tag `prereg-freeze`. Nessun calcolo sul test prima di questo commit. |
 | 2026-12-10 | Milestone 5: valutazione unica sul test con `make final` dopo il commit di freeze `8d5a3f0751010b9c8a06056aa7239517ec84e2a5`; hash dei modelli verificati. Risultati aggiunti al §8 e al §9; nessuna modifica a modelli, feature o soglie. |
+| 2026-12-10 | Milestone 6: SHAP (20.000 prestiti del test, seed 42), figure, README e rapporto di validazione. Analisi solo descrittive sul test già valutato; modelli, metriche e hash invariati (verificati contro `reports/prereg_freeze.json`). |
 
 ## 12. Protocollo di valutazione sul test (congelato il 2026-12-10)
 

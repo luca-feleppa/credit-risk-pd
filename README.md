@@ -1,14 +1,24 @@
 # Credit Risk PD Model — Lending Club
 
 > **Abstract (EN).** A Probability of Default (PD) model for 36-month Lending Club loans issued
-> 2007–2015, built with a pre-registered methodology: fixed hypotheses before touching the test set,
-> out-of-time validation (train 2007–2013, validation 2014, test 2015), strict removal of
-> post-origination information, and an independent score benchmarked against the lender's own
-> `sub_grade`. Models: sub-grade benchmark, WoE scorecard (logistic regression) and a monotone
-> LightGBM with calibration. Negative results are reported as carefully as positive ones.
+> 2007–2015, built with a pre-registered methodology. Hypotheses, metrics and the success
+> criterion were fixed before touching the test set. Validation is out-of-time (train 2007–2013,
+> validation 2014, test 2015), and information not known at origination is strictly removed. The
+> score is independent of the lender's grade, sub-grade and interest rate, and is benchmarked
+> against the lender's `sub_grade`.
+>
+> **Result:** on 283,026 test loans the calibrated LightGBM reaches a Gini of **0.375** vs
+> **0.357** for `sub_grade`. The paired bootstrap gap is +0.019 (95% CI +0.014 to +0.024), so the
+> pre-registered criterion is **met**; the gain is statistically clear but economically modest.
+> Two negative results are reported:
+> - the WoE scorecard is worse than `sub_grade` on the test set;
+> - every model under-predicts the 2015 default rate (13.7% vs 14.9%). The calibration was not
+>   corrected after seeing the test.
 
-**In una riga:** modello PD su prestiti Lending Club a 36 mesi, validato out-of-time;
-Gini sul test del modello principale vs benchmark `sub_grade`: _da completare al milestone 5_.
+**In una riga:** modello PD indipendente dalle variabili del lender, validato out-of-time su
+283.026 prestiti del 2015. **Gini test 0,375 contro 0,357 del `sub_grade` di Lending Club**:
+differenza +0,019, IC bootstrap al 95% da +0,014 a +0,024, quindi il criterio pre-registrato è
+superato.
 
 ---
 
@@ -18,7 +28,8 @@ Il progetto mostra il lavoro di un *credit risk analyst* su dati reali, con lo s
 un contesto di convalida bancaria:
 
 - ipotesi, metriche e criterio di successo fissati **prima** di guardare il test set
-  ([PREREGISTRATION.md](PREREGISTRATION.md));
+  ([PREREGISTRATION.md](PREREGISTRATION.md)). Prima della valutazione i modelli sono stati
+  congelati con un commit, il tag `prereg-freeze` e gli hash SHA-256;
 - validazione **out-of-time**, senza nessuna informazione dal futuro;
 - confronto con un benchmark forte, il `sub_grade` assegnato dal lender;
 - risultati negativi documentati quanto quelli positivi.
@@ -45,100 +56,146 @@ modificato. Le trasformazioni scrivono parquet in `data/interim/` e `data/proces
 
 **Perimetro.**
 
-| Filtro | Regola | Motivo |
-|---|---|---|
-| Durata | `term == 36 months` | prestiti omogenei; tutti scaduti entro lo snapshot |
-| Vintage | `issue_d` da 2007-06 a 2015-12 | con 36 mesi di durata lo stato finale è osservato |
-| Credit policy | esclusi gli status "Does not meet the credit policy" | fuori dalla politica di erogazione corrente |
-| Stato | tenuti solo stati finali | il target deve essere osservato |
+| Filtro | Regola | Esclusi | Motivo |
+|---|---|---:|---|
+| Durata | `term == 36 months` | 650.914 | prestiti omogenei; tutti scaduti entro lo snapshot |
+| Vintage | `issue_d` da 2007-06 a 2015-12 | 988.585 | con 36 mesi di durata lo stato finale è osservato |
+| Credit policy | esclusi gli status "Does not meet the credit policy" | 2.438 | fuori dalla politica di erogazione corrente |
+| Stato | tenuti solo stati finali | 147 | il target deve essere osservato |
+
+Restano **618.584 prestiti**.
 
 **Perché filtrare i vintage.** Un prestito a 36 mesi emesso nel 2016 o dopo non era ancora scaduto
 allo snapshot 2018Q4. Tra questi prestiti le insolvenze emergono prima dei rimborsi completi, quindi
 includerli sovrastimerebbe il tasso di default dei vintage recenti (**bias di censura**).
 
 **Target.** `default = 1` se `loan_status` ∈ {Charged Off, Default}; `default = 0` se Fully Paid.
-Gli altri stati (Current, Late, In Grace Period) vengono esclusi e contati.
-
-I conteggi di ogni filtro sono riportati in [reports/validation_report.md](reports/validation_report.md).
 
 ## 3. Metodo
 
 ### Split out-of-time
 
-| Set | Vintage | Uso |
-|---|---|---|
-| Train | 2007–2013 | stima dei modelli |
-| Validation | 2014 | tuning, early stopping, calibrazione, scelta del binning |
-| Test | 2015 | usato **una sola volta**, alla fine |
+| Set | Vintage | Prestiti | Tasso di default | Uso |
+|---|---|---:|---:|---|
+| Train | 2007–2013 | 172.988 | 12,4% | stima dei modelli |
+| Validation | 2014 | 162.570 | 13,7% | tuning, early stopping, calibrazione, scelta del modello principale |
+| Test | 2015 | 283.026 | 14,9% | usato **una sola volta**, dopo il freeze |
 
 ### Leakage
 
-Si rimuove tutto ciò che non è noto al momento dell'erogazione: pagamenti e recuperi
-(`total_pymnt*`, `total_rec_*`, `recoveries`, `collection_recovery_fee`, `last_pymnt_*`,
-`next_pymnt_d`, `out_prncp*`), interrogazioni successive del bureau (`last_credit_pull_d`,
-`last_fico_range_*`), piani di pagamento e programmi di hardship/settlement (`pymnt_plan`,
-`hardship_*`, `settlement_*`, `debt_settlement*`, `orig_projected_additional_accrued_interest`),
-`loan_status` dopo la costruzione del target, identificativi e testo libero (`id`, `member_id`,
-`url`, `desc`, `title`, `emp_title`, `zip_code`). Un test fallisce se una di queste colonne arriva
-tra le feature.
+Si rimuove tutto ciò che non è noto al momento dell'erogazione:
+- pagamenti e recuperi: `total_pymnt*`, `total_rec_*`, `recoveries`, `collection_recovery_fee`,
+  `last_pymnt_*`, `next_pymnt_d`, `out_prncp*`;
+- interrogazioni successive del bureau: `last_credit_pull_d`, `last_fico_range_*`;
+- piani di pagamento e programmi di hardship/settlement: `pymnt_plan`, `hardship_*`,
+  `settlement_*`, `debt_settlement*`, `orig_projected_additional_accrued_interest`;
+- `loan_status`, dopo la costruzione del target;
+- identificativi e testo libero: `id`, `member_id`, `url`, `desc`, `title`, `emp_title`,
+  `zip_code`.
+
+Un test fallisce se una di queste colonne arriva tra le feature.
 
 ### Variabili del lender
 
 `grade`, `sub_grade` e `int_rate` sono output del modello di Lending Club: il modello principale
-**non le usa**. `sub_grade` è il benchmark da battere.
+**non le usa**. Per lo stesso motivo sono escluse anche:
+- `verification_status`: è il lender a scegliere quali redditi verificare;
+- `installment`: con importo e durata fissati ricostruisce il tasso (ρ = 0,997).
+
+`sub_grade` è il benchmark da battere.
 
 ### Modelli
 
 1. **Benchmark:** PD media osservata per `sub_grade` sul train.
-2. **Scorecard:** binning ottimale + WoE (`optbinning`), regressione logistica, selezione con
-   IV > 0,02 e |ρ| < 0,7, segni economicamente coerenti; scala a 600 punti a odds 50:1, PDO 20.
-3. **LightGBM:** early stopping sulla validation, vincoli di monotonia (FICO, DTI, rapporti su reddito,
-   `revol_util`, interrogazioni recenti).
-4. **Calibrazione:** isotonic o Platt stimata sulla validation.
-5. **Spiegabilità:** SHAP, con importanza globale e 3 casi individuali.
+2. **Scorecard:** binning ottimale + WoE (`optbinning`), regressione logistica.
+   - Selezione con IV > 0,02 e |ρ| < 0,7; segni economicamente coerenti.
+   - Restano 17 variabili; scala a 600 punti a odds 50:1, PDO 20.
+3. **LightGBM:** 80 feature, griglia pre-registrata di 6 punti, early stopping sulla validation.
+   Vincoli di monotonia su FICO, DTI, `loan_to_income`, `revol_util` e interrogazioni recenti.
+4. **Calibrazione:** isotonic (LightGBM) e Platt (scorecard), scelte con una cross-validation sulla
+   validation.
+5. **Spiegabilità:** SHAP sul LightGBM, con importanza globale e 3 casi individuali.
 
-### Metriche
+**Variabili di bureau introdotte nel 2012.** Prima del mese di raccolta il valore è codificato come
+"non raccolto", distinto dal missing con significato. Restringere il train ai soli vintage con
+dati completi non migliora i risultati (sensitività B2 nel rapporto).
 
-- **Discriminazione:** AUC, Gini, KS.
-- **Calibrazione:** Brier score, curva per decili, PD prevista vs osservata per grade.
+### Metriche e criterio di successo
+
+- **Discriminazione:** AUC, Gini = 2·AUC − 1, KS.
+- **Calibrazione:** Brier, calibrazione per decili della PD prevista, PD media contro tasso
+  osservato.
 - **Stabilità:** PSI (< 0,1 stabile; 0,1–0,25 da monitorare; > 0,25 instabile).
-- **Incertezza:** intervalli bootstrap (1.000 ricampionamenti) per AUC e Gini sul test.
+- **Incertezza:** bootstrap con 1.000 ricampionamenti; per la differenza con il benchmark,
+  bootstrap accoppiato.
 
-**Criterio di successo pre-registrato:** Gini test del modello principale > Gini del benchmark
-`sub_grade`, con intervallo bootstrap della differenza che non include 0.
+**Criterio pre-registrato:** Gini test del modello principale > Gini del `sub_grade`, con un
+intervallo al 95% della differenza che non include 0.
 
 ## 4. Risultati
 
-_Da completare: train e validation al milestone 4, test al milestone 5._
+| Modello | Gini train | Gini val | AUC test | **Gini test [IC 95%]** | KS test | Brier test | PD media test (oss. 14,9%) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Benchmark `sub_grade` | 0,277 | 0,318 | 0,678 | 0,357 [0,351; 0,362] | 0,262 | 0,1216 | 12,4% |
+| Scorecard WoE (calibrata) | 0,332 | 0,326 | 0,670 | 0,340 [0,334; 0,345] | 0,247 | 0,1212 | 13,3% |
+| LightGBM (non calibrato) | 0,461 | 0,370 | 0,688 | 0,376 [0,371; 0,381] | 0,272 | 0,1199 | 13,0% |
+| **LightGBM calibrato (principale)** | 0,461 | 0,371 | **0,688** | **0,375 [0,370; 0,381]** | **0,272** | **0,1196** | **13,7%** |
 
-| Modello | AUC train | AUC val | AUC test | Gini test [IC 95%] | KS test | Brier test |
-|---|---|---|---|---|---|---|
-| Benchmark `sub_grade` | | | | | | |
-| Scorecard WoE | | | | | | |
-| LightGBM | | | | | | |
-| LightGBM calibrato | | | | | | |
+**Criterio di successo: superato.** LightGBM − `sub_grade` = **+0,019** di Gini (bootstrap
+accoppiato, IC 95% da +0,014 a +0,024). Per la scorecard la differenza è −0,017 (IC da −0,022 a
+−0,012).
 
-<!-- ![Curve ROC sul test](reports/figures/roc_test.png) -->
-_Figura: curve ROC sul test (da generare)._
+![Curve ROC sul test](reports/figures/m5_roc_test.png)
 
-<!-- ![Calibrazione per decili](reports/figures/calibration_test.png) -->
-_Figura: calibrazione per decili, prima e dopo (da generare)._
+![Calibrazione del LightGBM sul test](reports/figures/m5_calibration_gbm_test.png)
+
+Cosa dicono i numeri:
+- **Il modello porta informazione che il grade non ha.** Tra prestiti dello stesso grade, il
+  LightGBM ha un Gini da 0,15 a 0,30.
+- **Il guadagno complessivo è piccolo.** Rifiutando il 10% dei prestiti più rischiosi, il
+  LightGBM intercetta 487 default in più del `sub_grade` su 283.026 prestiti: −0,19 punti di
+  default nel portafoglio accettato.
+- **La popolazione è stabile.** Il PSI della PD tra train e test è 0,011.
+- **SHAP** conferma che il modello si appoggia su FICO, rapporto importo/reddito, reddito, conti
+  aperti di recente e DTI ([beeswarm](reports/figures/m6_shap_beeswarm_test.png)).
+
+Dettagli, tabelle e casi individuali sono nel
+[rapporto di validazione](reports/validation_report.md).
 
 ## 5. Cosa non ha funzionato
 
-_Da compilare durante lo sviluppo: tentativi scartati, ipotesi non confermate, risultati deludenti
-sul test (documentati, non corretti a posteriori)._
+- **La scorecard non batte il benchmark sul test.** Sopra il `sub_grade` in validation (+0,008),
+  sotto sul test (−0,017, significativo). Un modello logistico additivo sui WoE non basta a
+  replicare la classificazione del lender.
+- **La calibrazione non regge sul 2015.** Calibrato sul 2014, il LightGBM sottostima il default
+  del 2015 di 1,2 punti, in tutti e 10 i decili. È il drift previsto nella pre-registrazione: non
+  ho ricalibrato dopo aver visto il test. Il rapporto discute come lo gestirebbe una banca
+  (ricalibrazione sulla media di lungo periodo e Margin of Conservatism).
+- **Il vantaggio si è ridotto.** In validation il LightGBM batteva il `sub_grade` di 0,05 punti di
+  Gini; sul test di 0,019. Il benchmark migliora a ogni vintage (0,28 → 0,32 → 0,36) e
+  rende il confronto più severo.
+- **Overfitting del LightGBM.** Gini 0,46 sul train contro 0,37 in validation. Il tuning ha scelto
+  la configurazione più regolarizzata, ma il gap resta.
+- **Una variabile non interpretabile.** Nel LightGBM `credit_history_months` ha un effetto
+  opposto all'intuizione: la correlazione di 0,93 con `mo_sin_old_rev_tl_op` sposta su
+  quest'ultima l'effetto atteso. È segnalato nel rapporto come intervento per la prossima versione.
+- **Un proxy del tasso scoperto tardi.** `installment` ricostruisce `int_rate` quasi
+  perfettamente ed è stato escluso dopo l'EDA, con una deviazione documentata (D1).
 
 ## 6. Limiti
 
 - **Dati USA, P2P:** la popolazione e il processo di erogazione non sono quelli di una banca
   retail europea.
-- **Solo prestiti approvati:** il modello vede soltanto chi è stato accettato. La *reject inference*
-  non è trattata, quindi la PD sulla popolazione dei richiedenti è distorta.
-- **Nessuna variabile macro:** il modello non conosce il ciclo economico.
-- **Vintage di training 2007–2013:** comprendono la crisi finanziaria, con un livello e una
-  composizione del rischio diversi da quelli del 2015.
+- **Solo prestiti approvati:** il modello vede soltanto chi è stato accettato. La *reject
+  inference* non è trattata, quindi la PD sulla popolazione dei richiedenti è distorta.
+- **Nessuna variabile macro:** il modello non conosce il ciclo economico, ed è per questo che non
+  anticipa il peggioramento del 2015.
+- **Un solo anno di test**, in una fase di espansione: nessuna evidenza su come il modello si
+  comporterebbe in una recessione.
+- **Cambi di policy fuori dal dominio di sviluppo:** DTI > 35 e richieste cointestate esistono
+  solo nel test.
 - **Perimetro ristretto:** solo prestiti a 36 mesi; i 60 mesi restano fuori.
+- **Valore economico non quantificato:** senza LGD e margini il confronto resta sul Gini.
 
 ## 7. Come riprodurre
 
@@ -162,27 +219,38 @@ un equivalente diretto:
 | `make data` | `uv run python -m pd_model.data` | CSV → parquet, perimetro, target, conteggi |
 | `make eda` | `uv run python -m pd_model.eda` | EDA: figure in `reports/figures/`, tabelle in `reports/tables/` |
 | `make features` | `uv run python -m pd_model.features` | rimozione leakage, feature derivate |
-| `make train` | `uv run python -m pd_model.benchmark`<br>`uv run python -m pd_model.scorecard`<br>`uv run python -m pd_model.gbm` | benchmark, scorecard, LightGBM + calibrazione |
+| `make train` | `uv run python -m pd_model.benchmark`<br>`uv run python -m pd_model.scorecard`<br>`uv run python -m pd_model.gbm`<br>`uv run python -m pd_model.sensitivity` | benchmark, scorecard, LightGBM + calibrazione, sensitività B2 |
 | `make evaluate` | `uv run python -m pd_model.evaluate` | metriche su train e validation |
-| `make final` | `uv run python -m pd_model.evaluate --final` | valutazione unica sul test (milestone 5) |
-| `make report` | `uv run python -m pd_model.explain`<br>`uv run python -m pd_model.report` | SHAP, figure e tabelle in `reports/` |
+| `make freeze` | `uv run python -m pd_model.freeze` | hash SHA-256 di modelli e feature, prima del test |
+| `make final` | `uv run python -m pd_model.evaluate --final`, poi `make report` | valutazione unica sul test |
+| `make report` | `uv run python -m pd_model.report`<br>`uv run python -m pd_model.explain [--final]` | figure, tabelle e SHAP; dopo `make final` anche sul test |
 | `make test` | `uv run pytest` | test su dataset sintetico |
 | `make lint` | `uv run ruff check .` | controllo stile |
-| `make all` | tutti i comandi sopra in ordine, tranne `final` | pipeline completa senza test set |
+| `make all` | `data eda features train evaluate report` | pipeline completa senza test set |
+
+**Protezioni sulla valutazione finale.** `make final` non parte in due casi:
+- un modello o il dataset delle feature è diverso da quello congelato in
+  `reports/prereg_freeze.json`;
+- il test è già stato valutato.
+
+Per rieseguire da zero bisogna ricostruire anche il freeze, e quindi la cronologia della
+pre-registrazione non sarebbe più quella del repository.
 
 ### Struttura
 
 ```
 ├── README.md
-├── PREREGISTRATION.md
+├── PREREGISTRATION.md       # ipotesi, deviazioni, cronologia e risultati
 ├── pyproject.toml
 ├── Makefile
-├── data/                 # non versionata: raw/, interim/, processed/
-├── notebooks/            # solo esplorazione e grafici
-├── src/pd_model/         # config, data, features, split, benchmark, scorecard,
-│                         # gbm, evaluate, explain, report
-├── tests/                # test su dataset sintetico
+├── data/                    # non versionata: raw/, interim/, processed/, models/
+├── notebooks/               # 01_eda, 02_results: solo chiamate a src/ e grafici
+├── src/pd_model/            # config, data, features, split, eda, benchmark, scorecard,
+│                            # gbm, calibration, sensitivity, evaluate, freeze, explain, report
+├── tests/                   # test su dataset sintetico
 └── reports/
-    ├── figures/
+    ├── figures/             # eda_*: EDA (train); m5_*: test; m6_*: SHAP sul test
+    ├── tables/              # m4_*: train/validation; m5_*, m6_*: test
+    ├── prereg_freeze.json   # hash dei modelli valutati sul test
     └── validation_report.md
 ```

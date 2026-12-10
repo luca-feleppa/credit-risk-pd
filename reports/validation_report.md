@@ -2,9 +2,9 @@
 
 | Voce | Valore |
 |---|---|
-| Versione modello | _da compilare_ |
-| Data | _da compilare_ |
-| Commit | _da compilare_ |
+| Versione modello | LightGBM B1, calibrato isotonic sulla validation 2014 (`gbm.joblib`, SHA-256 `f3653c16…`) |
+| Data | 2026-12-10 |
+| Commit | modelli congelati in `8d5a3f0` (tag `prereg-freeze`); valutazione sul test in `1666c6a` |
 | Pre-registrazione | [PREREGISTRATION.md](../PREREGISTRATION.md) |
 
 > **Abstract (EN).** This report validates a Probability of Default model for 36-month Lending Club
@@ -12,7 +12,13 @@
 > purpose, data, development choices, performance (discrimination, calibration, stability),
 > sensitivity analysis, limitations and recommendations. The main model is compared with the
 > lender's `sub_grade` on an out-of-time test set (2015 vintages) used only once.
-> Main result: _to be completed at milestone 5_.
+> **Main result:** on 283,026 test loans the LightGBM model, which does not use the lender's
+> grade, sub-grade or interest rate, reaches a Gini of 0.375 against 0.357 for `sub_grade`. The
+> paired bootstrap gap is +0.019 (95% CI +0.014 to +0.024), so the pre-registered success
+> criterion is met. The gain is statistically clear but economically modest. The WoE scorecard is
+> significantly worse than `sub_grade` (−0.017), a negative result. All models under-predict the
+> 2015 default rate (LightGBM 13.7% vs 14.9% observed); the calibration was not corrected after
+> seeing the test.
 
 ---
 
@@ -166,16 +172,16 @@ Sintesi dell'EDA (`reports/eda_summary.md`; target usato solo sul train):
 |---|---|---:|---:|---:|
 | Benchmark `sub_grade` | train | 0,638 | 0,277 | 0,204 |
 | | validation | 0,659 | 0,318 | 0,237 |
-| | test | | | |
+| | test | 0,678 | 0,357 | 0,262 |
 | Scorecard WoE (calibrata) | train | 0,666 | 0,332 | 0,237 |
 | | validation | 0,663 | 0,326 | 0,235 |
-| | test | | | |
+| | test | 0,670 | 0,340 | 0,247 |
 | LightGBM non calibrato | train | 0,731 | 0,461 | 0,334 |
 | | validation | 0,685 | 0,370 | 0,270 |
-| | test | | | |
+| | test | 0,688 | 0,376 | 0,272 |
 | LightGBM calibrato (principale) | train | 0,731 | 0,461 | 0,332 |
 | | validation | 0,686 | 0,371 | 0,270 |
-| | test | | | |
+| | **test** | **0,688** | **0,375** | **0,272** |
 
 Note sulla validation:
 - Il LightGBM supera il benchmark di 0,052 punti di Gini, la scorecard di 0,008.
@@ -185,10 +191,104 @@ Note sulla validation:
 - La validation è stata usata per early stopping, tuning e calibrazione: le sue metriche sono
   ottimistiche. La stima fuori campione è affidata al test 2015.
 
-Intervalli bootstrap al 95% (1.000 ricampionamenti) sul test: _da compilare_.
+Il test 2015 è stato usato una sola volta, dopo il freeze dei modelli (commit `8d5a3f0`, hash
+verificati). Note sul test:
+- Il LightGBM tiene la performance della validation (0,375 contro 0,371).
+- La scorecard scende sotto il benchmark.
+- Il benchmark sale ancora, da 0,318 a 0,357 (vedi sotto).
+
+**Intervalli bootstrap al 95%** (1.000 ricampionamenti dei prestiti del test, seed 42,
+percentili; `reports/tables/m5_bootstrap_gini_test.md`):
+
+| Modello | Gini test | IC 95% | AUC test | IC 95% |
+|---|---:|---:|---:|---:|
+| Benchmark `sub_grade` | 0,357 | 0,351 – 0,362 | 0,678 | 0,676 – 0,681 |
+| Scorecard (calibrata) | 0,340 | 0,334 – 0,345 | 0,670 | 0,667 – 0,673 |
+| LightGBM (calibrato) | 0,375 | 0,370 – 0,381 | 0,688 | 0,685 – 0,690 |
 
 **Criterio di successo pre-registrato** (Gini test del modello principale > Gini `sub_grade`, IC
-della differenza che non include 0): _superato / non superato_.
+della differenza accoppiata che non include 0): **superato.**
+
+| Confronto (bootstrap accoppiato) | Differenza di Gini | IC 95% | Esito |
+|---|---:|---:|---|
+| LightGBM − `sub_grade` (modello principale) | +0,019 | +0,014 – +0,024 | superato |
+| Scorecard − `sub_grade` (secondario) | −0,017 | −0,022 – −0,012 | non superato |
+
+![Gini sul test con intervalli bootstrap](figures/m5_gini_bootstrap_test.png)
+
+**Perché il benchmark migliora nel tempo.** Il Gini del `sub_grade` sale da 0,277 (train) a
+0,318 (validation) e 0,357 (test), mentre la tabella PD per sub_grade resta quella stimata sul
+train. Il guadagno quindi non viene dal benchmark, ma da come si comporta la classificazione del
+lender nei vintage più recenti:
+- **Il gradiente di rischio tra i grade si è fatto più ripido.** Il grade A resta intorno al
+  5,5% di default (5,7% nel train, 5,4% nel test), mentre D, E e F salgono: dal 20%, 23% e 26%
+  del train al 26%, 33% e 42% del test.
+- **Il mix è cambiato:** nel test c'è più grade A (25% contro 22%) e meno grade B.
+- **Ipotesi non verificabile con questi dati:** il lender potrebbe aver rivisto nel tempo il
+  proprio modello di pricing, con più dati e più variabili.
+
+Per il nostro modello ne seguono due conseguenze:
+- il confronto con il `sub_grade` diventa più severo proprio sul test;
+- il vantaggio di 0,05 osservato sulla validation si riduce a 0,019.
+
+Un benchmark che migliora nel tempo è anche un avvertimento: lo score del lender incorpora
+informazioni che il nostro dataset non ha.
+
+**Risultato negativo: la scorecard.** La scorecard WoE con 17 variabili non batte il
+`sub_grade` sul test (−0,017, IC interamente sotto zero), mentre sulla validation era sopra di
+0,008. La sua performance è stabile (0,332 → 0,326 → 0,340): è il benchmark a migliorare più di
+lei. Una regressione logistica additiva sui WoE, senza interazioni e con le sole variabili di
+domanda e di bureau, non basta a replicare la classificazione del lender. Il LightGBM ci riesce
+di poco, grazie a non linearità e interazioni.
+
+**Discriminazione dentro il grade** (`reports/tables/m6_gini_by_grade_test.md`). Tra prestiti
+dello stesso grade, il LightGBM ha un Gini da 0,15 a 0,30, contro 0,02–0,20 del benchmark, che
+dentro un grade distingue solo per sub_grade:
+
+| Grade | Prestiti | Default | Gini benchmark | Gini scorecard | Gini LightGBM |
+|---|---:|---:|---:|---:|---:|
+| A | 70.118 | 5,4% | 0,196 | 0,264 | 0,301 |
+| B | 91.725 | 11,9% | 0,110 | 0,176 | 0,217 |
+| C | 77.423 | 19,4% | 0,068 | 0,156 | 0,196 |
+| D | 32.711 | 26,2% | 0,058 | 0,134 | 0,179 |
+| E | 9.443 | 32,8% | 0,019 | 0,123 | 0,167 |
+
+Il modello porta informazione che il grade non contiene. Il Gini complessivo è di poco superiore
+a quello del benchmark perché la gran parte della separazione tra classi di rischio è già nel
+grade.
+
+### 4.1.1 Significatività statistica e rilevanza economica
+
+Con 283.026 prestiti e un bootstrap accoppiato, l'errore standard della differenza di Gini è di
+circa 0,0024: anche differenze piccole risultano statisticamente nette. L'intervallo dice che il
+LightGBM è **davvero** migliore del `sub_grade` sul 2015, non che lo sia **di molto**. In AUC
++0,019 di Gini corrisponde a +0,009: su una coppia casuale default/non-default il modello ordina
+correttamente lo 0,9% di coppie in più.
+
+Per dare una misura economica, ipotizziamo di rifiutare il 10% dei prestiti più rischiosi
+secondo ciascuno score (`reports/tables/m6_rejection_test.md`; esercizio illustrativo, non una
+politica di credito):
+
+| Rifiutati | Score | Default rifiutati | Quota dei default | Default del portafoglio accettato |
+|---:|---|---:|---:|---:|
+| 10% | `sub_grade` | 8.593 | 20,4% | 13,17% |
+| 10% | LightGBM | 9.080 | 21,6% | 12,98% |
+| 20% | `sub_grade` | 15.148 | 36,0% | 11,92% |
+| 20% | LightGBM | 15.876 | 37,7% | 11,60% |
+
+- **Effetto sul portafoglio:** a parità di prestiti rifiutati, il LightGBM evita 487 default in
+  più al 10% e 728 al 20%: 0,2–0,3 punti di default in meno.
+- **Valore economico, non stimato:**
+  - dipende dalla LGD, che qui non è stimata;
+  - dipende dal margine perso sui buoni prestiti rifiutati;
+  - va confrontato con il costo di sviluppo, monitoraggio e spiegazione di un modello più
+    complesso.
+- **Uso più promettente:** la selezione **dentro** il grade, a parità di tasso, per un investitore
+  che compra prestiti già prezzati. Qui il Gini intra-grade di 0,18–0,30 è un vantaggio
+  concreto.
+
+**Conclusione:** il guadagno è reale ma modesto. Non giustificherebbe da solo la sostituzione di
+un sistema di rating consolidato; giustifica il suo uso come score indipendente di challenger.
 
 ### 4.2 Calibrazione
 
@@ -199,6 +299,56 @@ della differenza che non include 0): _superato / non superato_.
   - dopo la calibrazione la PD media coincide con il 13,73% per costruzione (in-sample).
 - **Curve per decili** prima e dopo la calibrazione: `reports/figures/calibration_scorecard_validation.png`
   e `reports/figures/calibration_gbm_validation.png`.
+
+**Test 2015** (`reports/tables/m5_mean_pd_vs_observed_test.md`, `m5_calibration_deciles_test.md`):
+
+| Modello | Brier test | PD media | Tasso osservato | Differenza |
+|---|---:|---:|---:|---:|
+| Benchmark `sub_grade` | 0,1216 | 12,4% | 14,9% | −2,5 punti |
+| Scorecard (calibrata) | 0,1212 | 13,3% | 14,9% | −1,6 punti |
+| LightGBM (calibrato) | 0,1196 | 13,7% | 14,9% | −1,2 punti |
+
+- **Sottostima in tutti i decili.** Il LightGBM calibrato sottostima in tutti e 10 i decili di
+  PD prevista: −0,3 punti nel primo, tra −0,5 e −2,0 nei decili intermedi, −2,1 nell'ultimo (PD
+  30,0% contro 32,1% osservato). L'ordinamento dei decili è rispettato.
+- **Il benchmark sottostima di più nella coda:** −8,7 punti nel decile più rischioso.
+- **Effetto della calibrazione:** riduce la sottostima del LightGBM da −1,9 a −1,2 punti e il
+  Brier da 0,1199 a 0,1196.
+
+![Calibrazione del LightGBM sul test](figures/m5_calibration_gbm_test.png)
+
+**Come si interpreta la sottostima.** Il tasso di default sale di vintage in vintage dal 2013
+(12,3% → 13,7% → 14,9%). Il modello, calibrato sul 2014, non può anticipare il peggioramento del
+2015: è il drift dichiarato nella pre-registrazione, e la calibrazione non è stata corretta dopo
+aver visto il test (`reports/figures/m5_default_rate_by_vintage.png`).
+
+![PD media prevista e tasso osservato per vintage](figures/m5_default_rate_by_vintage.png)
+
+**Come verrebbe gestita in banca (discussione; nulla di questo è applicato al modello).**
+- **Media di lungo periodo.** In un sistema IRB la PD di una classe di rating va ancorata al
+  tasso di default medio di lungo periodo (*long-run average*, LRA), su una finestra che
+  comprenda un ciclo economico rappresentativo (CRR art. 180; linee guida EBA sulla stima della
+  PD). La calibrazione sul solo 2014 è invece una calibrazione su un anno.
+- **LRA sui dati di sviluppo.** Il tasso medio 2007–2014 è il 13,1% pesato per numero di
+  prestiti, il 13,3% come media semplice dei vintage. Due osservazioni:
+  - una ricalibrazione su questa LRA avrebbe **abbassato** la PD media (dal 13,7% al 13,1–13,3%)
+    e aumentato la sottostima sul 2015;
+  - la finestra non contiene un ciclo completo osservato bene: i vintage 2007–2008 della crisi
+    sono solo 1.813 prestiti.
+- **Margin of Conservatism (MoC).** La differenza tra la stima centrale e un livello prudente si
+  copre con un MoC, quantificato per categorie:
+  - **A**, carenze dei dati: variabili non raccolte prima del 2012, cambio di policy sul DTI,
+    richieste cointestate;
+  - **B**, cambi di metodologia o di contesto: drift del tasso di default tra vintage,
+    calibrazione su un solo anno;
+  - **C**, errore di stima generale: incertezza statistica della LRA, che con pochi vintage è
+    ampia.
+
+  L'ordine di grandezza osservato qui, +1,2 punti assoluti (circa +9% relativo sul 2015), è
+  un'indicazione di quanto conservatorismo sarebbe servito.
+- **Monitoraggio.** Un backtesting annuale per decile o per classe (test binomiale o di Jeffreys
+  sul tasso osservato contro la PD) avrebbe segnalato il problema sul vintage 2015, avviando una
+  ricalibrazione documentata.
 - **PD per grade (validation), solo descrittiva**
   (`reports/tables/pd_by_grade_validation.md`; vedi §6: non è un test di calibrazione). I due
   modelli, che non usano il grade, comprimono la PD verso la media: per il LightGBM calibrato +1,4 punti sul
@@ -207,10 +357,31 @@ della differenza che non include 0): _superato / non superato_.
 
 ### 4.3 Stabilità
 
-| Oggetto | PSI train → test | Giudizio |
-|---|---|---|
-| Score del modello principale | | |
-| Variabili principali | | |
+| Oggetto | PSI train → validation | PSI train → test | Giudizio (test) |
+|---|---:|---:|---|
+| PD del LightGBM calibrato (principale) | 0,008 | 0,011 | stabile |
+| PD della scorecard calibrata | 0,023 | 0,015 | stabile |
+| PD del benchmark `sub_grade` | 0,025 | 0,034 | stabile |
+| `fico_mid` | 0,074 | 0,057 | stabile |
+| `annual_inc` | 0,005 | 0,011 | stabile |
+| `loan_to_income` | 0,003 | 0,004 | stabile |
+| `dti` | 0,035 | 0,085 | stabile (vicino a 0,1: policy DTI > 35) |
+| `revol_util` | 0,025 | 0,037 | stabile |
+| `inq_last_6mths` | 0,003 | 0,053 | stabile |
+| `home_ownership` | 0,010 | 0,015 | stabile |
+| `purpose` | 0,093 | 0,106 | da monitorare |
+| `acc_open_past_24mths` | 2,555 | 2,575 | instabile solo per i "non raccolti" del train; 0,054 dal 2012-04 |
+
+Le variabili vengono dall'EDA (`reports/tables/eda_psi.md`, senza target); lo score da
+`reports/tables/m5_psi_score.md`.
+
+- **Score:** la distribuzione delle PD è stabile. Il calo di performance in calibrazione non
+  viene da uno spostamento della popolazione, ma da un tasso di default più alto a parità di
+  profilo.
+- **`purpose`** supera 0,1 nel test: carte di credito dal 22,7% al 25,0% e consolidamento del
+  debito dal 54,9% al 56,9%; `other` e `small_business` calano.
+- **Variabili di bureau introdotte nel 2012:** il PSI alto è un effetto della raccolta
+  (codifica B1), non un cambio di popolazione.
 
 Soglie: < 0,10 stabile; 0,10–0,25 da monitorare; > 0,25 instabile.
 
@@ -236,8 +407,65 @@ La scorecard B2 seleziona 17 variabili, quasi le stesse di B1: entrano `mo_sin_o
 `num_rev_tl_bal_gt_0`, escono `mort_acc` e `inq_last_6mths`. Il LightGBM B2 si ferma a 590
 iterazioni invece di 801.
 
-_Da compilare al milestone 6: performance per vintage e per grade sul test, contributi SHAP globali
-e 3 casi individuali._
+### 5.2 Spiegabilità del LightGBM (SHAP)
+
+**Metodo.**
+- Valori SHAP esatti (TreeSHAP nativo di LightGBM) del modello non calibrato, in log-odds, su un
+  campione di 20.000 prestiti del test (seed 42). La somma dei contributi più il valore base
+  (−2,15 log-odds, 10,5% di PD) restituisce la previsione non calibrata.
+- La calibrazione isotonic è monotona: cambia il livello della PD, non l'ordinamento. Le PD
+  riportate sono quelle calibrate.
+- Analisi eseguita dopo la valutazione sul test, con modelli invariati: è solo descrittiva.
+
+![Beeswarm SHAP, top 15](figures/m6_shap_beeswarm_test.png)
+
+**Importanza globale** (media |SHAP|, `reports/tables/m6_shap_importance_test.md`):
+- in testa `fico_mid` (0,26), `loan_to_income` (0,14), `annual_inc` (0,14),
+  `acc_open_past_24mths` (0,13), `dti` (0,11) e `purpose` (0,09);
+- è lo stesso nucleo della scorecard, e le direzioni sono quelle attese: FICO e reddito alti
+  riducono il rischio; molti conti aperti di recente, DTI, `revol_util` e richieste di credito
+  lo aumentano;
+- in `purpose` la coda a destra è `small_business` (SHAP medio +0,82), la sinistra
+  `credit_card` (−0,17);
+- nel beeswarm le variabili categoriche sono colorate per codice, quindi il colore non ha un
+  ordine.
+
+**Tre casi individuali.** Regola fissata prima di guardarli:
+- "PD alta" = PD nel 10% più alto del campione (≥ 25,3%);
+- "PD bassa" = PD nel 10% più basso (≤ 4,4%);
+- in ciascun gruppo si prende il prestito con la PD mediana, quindi un caso tipico e non estremo.
+
+Tabella: `reports/tables/m6_shap_cases_test.md`.
+
+1. **Default con PD alta, corretto** (PD 29,9%; sub_grade C1;
+   `figures/m6_shap_case_hit_test.png`). FICO 667, reddito di 18.000 $ con un prestito pari a un
+   terzo del reddito, 6 conti aperti in 24 mesi, anzianità lavorativa non dichiarata e un
+   limite sulle carte di soli 4.500 $. Il profilo è debole su quasi tutti i fronti e il modello
+   lo segnala ben sopra la PD del suo sub_grade (13,8% nel benchmark).
+2. **Default con PD bassa, mancato** (PD 3,2%; sub_grade B2;
+   `figures/m6_shap_case_missed_test.png`). FICO 737, reddito di 154.000 $, prestito pari al 6%
+   del reddito e ampi fidi inutilizzati. DTI 28 e 7 conti recenti spingono verso l'alto, ma non
+   abbastanza. Nei dati all'erogazione nulla segnala il default, valutato a basso rischio anche
+   dal lender: probabilmente un evento successivo (lavoro, salute) che un modello all'erogazione
+   non può vedere.
+3. **Non-default con PD alta, falso allarme** (PD 28,7%; sub_grade C1;
+   `figures/m6_shap_case_false_alarm_test.png`). FICO 672, richiesta di credito il mese prima,
+   6 conti aperti in 24 mesi, una delinquency 4 mesi prima e meno di un anno di anzianità
+   lavorativa. Il profilo è davvero rischioso: con una PD del 29% circa 7 prestiti su 10 vengono
+   comunque rimborsati, quindi un falso allarme come questo è atteso. Nel decile più alto il
+   tasso osservato è il 32%.
+
+**Rilievo di validazione: `credit_history_months`.**
+- Nel modello il suo contributo **cresce** con la durata della storia creditizia: SHAP medio da
+  −0,09 nel quintile più corto a +0,06 nel più lungo. Si vede anche nei casi 1 (storia breve,
+  contributo negativo) e 2 (storia lunga, contributo positivo).
+- Da sola, invece, nel train il tasso di default **scende** con la storia: dal 14,4% al 10,6%.
+- La spiegazione è la correlazione di 0,93 con `mo_sin_old_rev_tl_op` (anzianità del conto
+  revolving più vecchio), che nel modello prende l'effetto intuitivo: le due variabili insieme
+  danno un effetto netto coerente, ma il contributo singolo di `credit_history_months` non è
+  interpretabile.
+- La variabile non ha un vincolo di monotonia. Va trattata nella prossima versione (§7), non in
+  questa.
 
 ## 6. Limiti
 
@@ -272,6 +500,54 @@ e 3 casi individuali._
 - **Codifica "non raccolto" (B1).** Il bin o flag "non raccolto" esiste solo nel train: il modello lo
   stima, ma non lo userà mai in validation e test.
 
+- **Sottostima della PD sui vintage recenti.** Le PD sono calibrate sul 2014 e sottostimano il
+  2015 di 1,2 punti. Non vanno usate come PD regolamentari o per accantonamenti senza
+  ricalibrazione e MoC (§4.2).
+- **Interpretabilità parziale di alcune variabili** del LightGBM con forte collinearità
+  (`credit_history_months`, §5.2).
+- **Un solo anno di test.** Il risultato sul 2015 non dice come il modello si comporterebbe in
+  una recessione.
+
 ## 7. Raccomandazioni
 
-_Da compilare: condizioni d'uso, monitoraggio (PSI, backtesting della PD), sviluppi futuri._
+**Giudizio complessivo.** Il modello è adatto come **score di ordinamento indipendente** e come
+challenger del `sub_grade`:
+- il criterio pre-registrato è superato;
+- la discriminazione è stabile da validation a test;
+- la popolazione è stabile.
+
+Non è adatto, così com'è, a fornire **livelli di PD** per il 2015 e oltre.
+
+**Condizioni d'uso.**
+1. Usare lo score per l'ordinamento e la selezione dentro il grade. Le PD vanno ricalibrate su
+   una media di lungo periodo con MoC prima di usarle in pricing, accantonamenti o capitale.
+2. Prestiti con DTI > 35 e richieste cointestate: trattarli come fuori dal dominio di sviluppo
+   (override o revisione manuale) finché non entrano nel campione di stima.
+
+**Monitoraggio** (trimestrale sui nuovi prestiti; annuale sui vintage maturati):
+
+| Indicatore | Soglia di attenzione | Soglia di intervento |
+|---|---|---|
+| PSI della PD | 0,10 | 0,25 |
+| PSI delle variabili principali (`purpose` già a 0,106) | 0,10 | 0,25 |
+| Gini sui vintage maturati | −0,03 rispetto al test | −0,05 o sotto il `sub_grade` |
+| PD media vs tasso osservato (backtesting per decile, test binomiale/Jeffreys) | 1 decile fuori al 95% | sottostima sistematica o > 2 decili fuori |
+
+**Interventi per la prossima versione** (non applicati a questa):
+1. `credit_history_months` e `mo_sin_old_rev_tl_op`: tenerne una sola o imporre un vincolo di
+   monotonia.
+2. Ridurre il gap di overfitting (0,09 di Gini): regolarizzazione più forte, oppure un criterio
+   di tuning che penalizzi il gap.
+3. Rivedere `mort_acc` (p = 0,15) e `percent_bc_gt_75` (p = 0,046) nella scorecard.
+4. Ristimare su una finestra che includa i vintage con DTI > 35 e le richieste cointestate.
+
+**Lavori futuri.**
+- **Parte 2 — variabili macroeconomiche.** Join con indicatori macro per stato (ad esempio
+  disoccupazione e reddito), tramite `addr_state`, tenuta nei dati per questo. Obiettivi: una PD
+  condizionata al ciclo e analisi di scenario o stress. È la risposta naturale alla sottostima
+  del 2015.
+- **Prestiti a 60 mesi e vintage 2016–2018** con modelli di sopravvivenza, che gestiscono la
+  censura invece di escluderla.
+- **Reject inference**, per stimare l'effetto della selezione dei soli prestiti approvati.
+- **LGD ed EAD**, per passare dalla PD alla perdita attesa e valutare il valore economico dello
+  score con una curva di profitto invece del solo Gini.
