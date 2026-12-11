@@ -12,11 +12,17 @@ Training: AdamW, mini-batches of ``config.NN_BATCH_SIZE``, early stopping on the
 validation AUC with a fixed patience, best epoch restored. TabM averages the
 binary log-loss over its k ensemble members and predicts the mean probability.
 The test set is never used here.
+
+Device: CPU by default; the environment variable ``PD_TORCH_DEVICE`` selects
+another one (``cuda`` for a ROCm or CUDA build of PyTorch, ``dml`` for
+DirectML). Weights are initialised and batches are shuffled on the CPU with the
+same seed whatever the device, and arithmetic stays in float32, so a GPU run
+differs from a CPU run only by floating-point rounding and dropout draws.
 """
 
 from __future__ import annotations
 
-import copy
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,6 +36,26 @@ from torch import nn
 
 from pd_model import config
 from pd_model.evaluate import auc
+
+
+def torch_device() -> torch.device:
+    """Device named by ``PD_TORCH_DEVICE`` (default ``cpu``)."""
+    name = os.environ.get("PD_TORCH_DEVICE", "cpu").strip().lower()
+    if name == "dml":
+        import torch_directml
+
+        return torch_directml.device()
+    return torch.device(name)
+
+
+def device_label() -> str:
+    """Human-readable name of the device in use, for the timing tables."""
+    dev = torch_device()
+    if dev.type == "cpu":
+        return f"cpu ({torch.get_num_threads()} threads)"
+    if dev.type == "cuda":
+        return f"gpu ({torch.cuda.get_device_name(dev)})"
+    return f"gpu ({dev})"
 
 
 # --------------------------------------------------------------------------
@@ -185,27 +211,41 @@ class Arrays:
     def __len__(self) -> int:
         return len(self.x_num)
 
+    def to(self, device: torch.device) -> Arrays:
+        """Copy of the arrays on ``device`` (the same object if already there)."""
+        if self.x_num.device == device:
+            return self
+        return Arrays(self.x_num.to(device),
+                      None if self.x_cat is None else self.x_cat.to(device),
+                      None if self.y is None else self.y.to(device))
+
     def batch(self, idx: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
         return self.x_num[idx], None if self.x_cat is None else self.x_cat[idx]
+
+    def rows(self, start: int, stop: int) -> tuple[torch.Tensor, torch.Tensor | None]:
+        return self.x_num[start:stop], None if self.x_cat is None else self.x_cat[start:stop]
 
 
 def predict_proba(model: nn.Module, data: Arrays,
                   batch_size: int = config.NN_PREDICT_BATCH) -> np.ndarray:
-    """PD: sigmoid of the logits, averaged over the ensemble members."""
+    """PD: sigmoid of the logits, averaged over the ensemble members.
+
+    Runs on the device of the model's parameters.
+    """
     model.eval()
+    data = data.to(next(model.parameters()).device)
     out = []
     with torch.inference_mode():
         for start in range(0, len(data), batch_size):
-            idx = torch.arange(start, min(start + batch_size, len(data)))
-            out.append(torch.sigmoid(model(*data.batch(idx))).mean(dim=1))
-    return torch.cat(out).numpy().astype(float)
+            out.append(torch.sigmoid(model(*data.rows(start, start + batch_size))).mean(dim=1))
+    return torch.cat(out).cpu().numpy().astype(float)
 
 
 def _train_epoch(model: nn.Module, opt: torch.optim.Optimizer, data: Arrays,
                  generator: torch.Generator, batch_size: int) -> float:
     model.train()
     loss_fn = nn.BCEWithLogitsLoss()
-    order = torch.randperm(len(data), generator=generator)
+    order = torch.randperm(len(data), generator=generator).to(data.x_num.device)  # CPU draw
     total = 0.0
     for start in range(0, len(data), batch_size):
         idx = order[start:start + batch_size]
@@ -217,6 +257,16 @@ def _train_epoch(model: nn.Module, opt: torch.optim.Optimizer, data: Arrays,
         opt.step()
         total += loss.detach().item() * len(idx)
     return total / len(data)
+
+
+def _setup(spec: NetSpec, pre: TabularPreprocessor, train: Arrays, val: Arrays, seed: int
+           ) -> tuple[nn.Module, torch.optim.Optimizer, torch.Generator, Arrays, Arrays]:
+    """Seeded network (initialised on the CPU), optimiser, shuffling generator, data on device."""
+    torch.manual_seed(seed)
+    generator = torch.Generator().manual_seed(seed)
+    dev = torch_device()
+    model = spec.build(pre.n_num, pre.cardinalities).to(dev)
+    return model, spec.optimizer(model), generator, train.to(dev), val.to(dev)
 
 
 @dataclass
@@ -236,11 +286,8 @@ def fit_network(spec: NetSpec, pre: TabularPreprocessor, train: Arrays, val: Arr
                 seed: int = config.SEED, batch_size: int = config.NN_BATCH_SIZE,
                 log: Callable[[str], None] | None = None) -> FitResult:
     """Train with early stopping on validation AUC; keep the best epoch."""
-    torch.manual_seed(seed)
-    generator = torch.Generator().manual_seed(seed)
-    model = spec.build(pre.n_num, pre.cardinalities)
-    opt = spec.optimizer(model)
-    y_val = val.y.numpy()
+    model, opt, generator, train, val = _setup(spec, pre, train, val, seed)
+    y_val = val.y.cpu().numpy()
     best_auc, best_state, best_epoch, waited = -np.inf, None, 0, 0
     rows, t0 = [], time.perf_counter()
     for epoch in range(1, spec.max_epochs + 1):
@@ -253,7 +300,8 @@ def fit_network(spec: NetSpec, pre: TabularPreprocessor, train: Arrays, val: Arr
                 f"({time.perf_counter() - t0:.0f} s)")
         if val_auc > best_auc:
             best_auc, best_epoch, waited = val_auc, epoch, 0
-            best_state = copy.deepcopy(model.state_dict())
+            best_state = {k: v.detach().to("cpu", copy=True)
+                          for k, v in model.state_dict().items()}
         else:
             waited += 1
             if waited >= spec.patience:
@@ -270,10 +318,7 @@ def first_epoch_seconds(spec: NetSpec, pre: TabularPreprocessor, train: Arrays, 
     The predictions are computed, so that the timing includes the validation
     pass, but no metric is computed or returned: the trial is discarded.
     """
-    torch.manual_seed(seed)
-    generator = torch.Generator().manual_seed(seed)
-    model = spec.build(pre.n_num, pre.cardinalities)
-    opt = spec.optimizer(model)
+    model, opt, generator, train, val = _setup(spec, pre, train, val, seed)
     t0 = time.perf_counter()
     _train_epoch(model, opt, train, generator, batch_size)
     predict_proba(model, val)
@@ -293,7 +338,7 @@ class NeuralPD:
     def module(self) -> nn.Module:
         model = self.spec.build(self.preprocessor.n_num, self.preprocessor.cardinalities)
         model.load_state_dict(self.state_dict)
-        return model
+        return model.to(torch_device())
 
     def predict_raw(self, X: pd.DataFrame) -> np.ndarray:
         return predict_proba(self.module(), Arrays.make(self.preprocessor, X[self.features]))

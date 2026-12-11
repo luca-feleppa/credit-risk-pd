@@ -91,6 +91,35 @@ def test_tabm_learns_the_signal(frame):
     assert fit.best_val_auc > 0.75
 
 
+def test_device_defaults_to_cpu_and_cpu_runs_are_reproducible(frame, monkeypatch):
+    monkeypatch.delenv("PD_TORCH_DEVICE", raising=False)
+    assert neural.torch_device() == torch.device("cpu")
+    assert neural.device_label().startswith("cpu")
+    X, y = frame.drop(columns="y"), frame["y"]
+    pre = neural.TabularPreprocessor.fit(X)
+    data = neural.Arrays.make(pre, X, y)
+    assert data.to(torch.device("cpu")) is data
+    spec = neural.NetSpec("tabm", {"n_blocks": 1, "d_block": 16}, max_epochs=2, patience=2)
+    runs = [neural.fit_network(spec, pre, data, data, batch_size=128) for _ in range(2)]
+    monkeypatch.setenv("PD_TORCH_DEVICE", "cpu")
+    runs.append(neural.fit_network(spec, pre, data, data, batch_size=128))
+    for other in runs[1:]:
+        for k, v in runs[0].state_dict.items():
+            assert v.device.type == "cpu"
+            assert torch.equal(v, other.state_dict[k])
+
+
+def test_predict_proba_slices_match_index_batches(frame):
+    X = frame.drop(columns="y")
+    pre = neural.TabularPreprocessor.fit(X)
+    data = neural.Arrays.make(pre, X)
+    torch.manual_seed(0)
+    net = neural.TabMNet(pre.n_num, pre.cardinalities, n_blocks=1, d_block=8, k=4).eval()
+    with torch.inference_mode():
+        ref = torch.sigmoid(net(*data.batch(torch.arange(len(data))))).mean(dim=1).numpy()
+    np.testing.assert_allclose(neural.predict_proba(net, data, batch_size=7), ref, rtol=1e-6)
+
+
 def test_tabm_outputs_one_logit_per_member():
     net = neural.TabMNet(3, [4], n_blocks=1, d_block=8, k=5)
     out = net(torch.zeros(2, 3), torch.zeros(2, 1, dtype=torch.long))

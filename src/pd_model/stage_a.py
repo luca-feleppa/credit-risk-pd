@@ -23,7 +23,11 @@ Commands::
     python -m pd_model.stage_a estimate ARM   # time estimate (addendum A.3), no metrics
     python -m pd_model.stage_a train ARM      # fit, calibrate, save predictions and times
     python -m pd_model.stage_a train a1       # time the frozen Part 1 configuration
+    python -m pd_model.stage_a devicecheck ARM DEVICE  # CPU vs GPU equivalence and speed
     python -m pd_model.stage_a report         # tables on train and validation
+
+The device of the networks is CPU unless ``PD_TORCH_DEVICE`` says otherwise
+(see ``pd_model.neural``); it is recorded with every time.
 """
 
 from __future__ import annotations
@@ -179,7 +183,8 @@ def estimate_network(arm: Arm, log: Callable[[str], None]) -> dict:
     est = {"method": "first epoch of the first configuration x max epochs x configurations",
            "first_config": specs[0].label(), "first_epoch_seconds": first,
            "max_epochs": specs[0].max_epochs, "configurations": len(specs),
-           "estimate_hours": first * specs[0].max_epochs * len(specs) / 3600}
+           "estimate_hours": first * specs[0].max_epochs * len(specs) / 3600,
+           "device": neural.device_label()}
     log(f"{arm.name}: first epoch {first:.0f} s -> {est['estimate_hours']:.1f} h at most")
     if len(specs) > 1:  # also time the largest configuration (information only)
         last = neural.first_epoch_seconds(specs[-1], pre, train, val)
@@ -222,6 +227,81 @@ def estimate(arm_name: str) -> dict:
     est["over_budget"] = est["estimate_hours"] > config.TIME_BUDGET_HOURS
     _update_json(ESTIMATE_FILE, arm_name, est)
     return est
+
+
+# Device check: criteria fixed before running it (stated to the user on
+# 2026-12-11, before any GPU trial).
+DEVICE_CHECK_FILE: Path = OUT_DIR / "device_check.json"
+DEVICE_MAX_AUC_DIFF = 0.001
+DEVICE_MIN_CORRELATION = 0.999
+DEVICE_MIN_SPEEDUP = 1.5
+
+
+def device_check(arm_name: str, device: str, epochs: int = 3) -> dict:
+    """Train the first configuration of an arm for a few epochs on CPU and on ``device``.
+
+    Same seed, same initial weights (drawn on the CPU), same batch order, float32
+    on both. Only differences between the two runs are kept: the absolute
+    difference of the validation AUC after the last epoch, the correlation and
+    the largest absolute difference of the validation PDs, and the seconds per
+    epoch (median of the epochs after the first, which includes warm-up). The
+    trial models are discarded.
+    """
+    import os
+
+    from pd_model import neural
+    from pd_model.evaluate import auc
+
+    arm, log = ARMS[arm_name], _logger("device_check")
+    data = stage_a_data(arm.macro_set)
+    (xt, yt), (xv, yv) = data["train"], data["validation"]
+    pre = neural.TabularPreprocessor.fit(xt)
+    train, val = neural.Arrays.make(pre, xt, yt), neural.Arrays.make(pre, xv, yv)
+    spec = (neural.tabm_specs() if arm.family == "tabm" else neural.ftt_specs())[0]
+    runs: dict[str, dict] = {}
+    previous = os.environ.get("PD_TORCH_DEVICE")
+    try:
+        for dev in ("cpu", device):
+            os.environ["PD_TORCH_DEVICE"] = dev
+            model, opt, gen, tr, va = neural._setup(spec, pre, train, val, config.SEED)
+            seconds = []
+            for _ in range(epochs):
+                t0 = time.perf_counter()
+                neural._train_epoch(model, opt, tr, gen, config.NN_BATCH_SIZE)
+                pred = neural.predict_proba(model, va)
+                seconds.append(time.perf_counter() - t0)
+            runs[dev] = {"pred": pred, "seconds": seconds, "label": neural.device_label()}
+            log(f"device check {arm_name} on {runs[dev]['label']}: "
+                + ", ".join(f"{s:.0f} s" for s in seconds))
+    finally:
+        if previous is None:
+            os.environ.pop("PD_TORCH_DEVICE", None)
+        else:
+            os.environ["PD_TORCH_DEVICE"] = previous
+    p_cpu, p_dev = runs["cpu"]["pred"], runs[device]["pred"]
+    y = yv.to_numpy()
+    sec_cpu = float(np.median(runs["cpu"]["seconds"][1:] or runs["cpu"]["seconds"]))
+    sec_dev = float(np.median(runs[device]["seconds"][1:] or runs[device]["seconds"]))
+    out = {
+        "arm": arm_name, "configuration": spec.label(), "epochs": epochs,
+        "cpu": runs["cpu"]["label"], "device": runs[device]["label"],
+        "cpu_epoch_seconds": runs["cpu"]["seconds"],
+        "device_epoch_seconds": runs[device]["seconds"],
+        "speedup": sec_cpu / sec_dev,
+        "abs_auc_diff": float(abs(auc(y, p_cpu) - auc(y, p_dev))),
+        "pd_correlation": float(np.corrcoef(p_cpu, p_dev)[0, 1]),
+        "pd_max_abs_diff": float(np.max(np.abs(p_cpu - p_dev))),
+        "criteria": {"max_auc_diff": DEVICE_MAX_AUC_DIFF,
+                     "min_correlation": DEVICE_MIN_CORRELATION,
+                     "min_speedup": DEVICE_MIN_SPEEDUP},
+    }
+    out["equivalent"] = (out["abs_auc_diff"] <= DEVICE_MAX_AUC_DIFF
+                         and out["pd_correlation"] >= DEVICE_MIN_CORRELATION)
+    out["use_device"] = out["equivalent"] and out["speedup"] >= DEVICE_MIN_SPEEDUP
+    log(f"device check {arm_name}: speedup {out['speedup']:.2f}, |dAUC| "
+        f"{out['abs_auc_diff']:.5f}, corr {out['pd_correlation']:.5f} -> use {out['use_device']}")
+    _update_json(DEVICE_CHECK_FILE, f"{arm_name}_{device}", out)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -305,7 +385,8 @@ def train_network(arm: Arm, log, max_epochs: int | None) -> None:
     model = neural.NeuralPD(best.spec, list(xt.columns), pre, best.state_dict)
     _score_and_save(arm, model, data, seconds, log,
                     {"selected": best.spec.label(), "max_epochs": specs[0].max_epochs,
-                     "features": xt.shape[1], "torch_threads": _torch_threads()})
+                     "features": xt.shape[1], "torch_threads": _torch_threads(),
+                     "device": neural.device_label()})
 
 
 def _torch_threads() -> int:
@@ -440,9 +521,11 @@ def report() -> list[Path]:
     if not t.empty:
         keep = [c for c in ("arm", "train_seconds", "inference_seconds_train",
                             "inference_seconds_validation", "n_train", "n_validation",
-                            "calibration", "selected") if c in t.columns]
+                            "calibration", "selected", "device") if c in t.columns]
+        if "device" in keep:  # LightGBM and earlier network runs: CPU
+            t["device"] = t["device"].fillna("cpu")
         out.append(write_markdown_table(t[keep], config.TABLES_DIR / "p2_timing.md",
-                                        "Stage A: training and inference times (seconds, CPU)"))
+                                        "Stage A: training and inference times (seconds)"))
     if calib:
         out.append(write_markdown_table(pd.concat(calib, ignore_index=True),
                                         config.TABLES_DIR / "p2_stage_a_calibration_validation.md",
@@ -459,10 +542,16 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("arm", choices=list(ARMS))
     t.add_argument("--max-epochs", type=int, default=None, help="halved epochs (rule 4.5)")
     t.add_argument("--eval-size", type=int, default=config.TABPFN_EVAL)
+    d = sub.add_parser("devicecheck")
+    d.add_argument("arm", choices=["a3", "a4", "a6", "a7"])
+    d.add_argument("device", help="cuda (ROCm or CUDA build) or dml (DirectML)")
+    d.add_argument("--epochs", type=int, default=3)
     sub.add_parser("report")
     args = parser.parse_args(argv)
     if args.command == "estimate":
         print(json.dumps(estimate(args.arm), indent=2, default=str))
+    elif args.command == "devicecheck":
+        print(json.dumps(device_check(args.arm, args.device, args.epochs), indent=2))
     elif args.command == "train":
         train(args.arm, args.max_epochs, args.eval_size)
     else:
