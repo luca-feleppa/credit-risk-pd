@@ -26,6 +26,7 @@ Commands::
     python -m pd_model.stage_a devicecheck ARM DEVICE  # CPU vs GPU equivalence and speed
     python -m pd_model.stage_a devicerun ARM TAG       # half of a check across environments
     python -m pd_model.stage_a devicecompare ARM CPU_TAG DEVICE_TAG
+    python -m pd_model.stage_a tabpfnbatchcheck  # addendum C: TabPFN batch, bit for bit
     python -m pd_model.stage_a report         # tables on train and validation
 
 The device of the networks is CPU unless ``PD_TORCH_DEVICE`` says otherwise
@@ -495,9 +496,41 @@ def train_tabpfn(log, eval_size: int) -> None:
         "train_seconds": model.fit_seconds, "inference_seconds_train": inf_t,
         "inference_seconds_validation": inf_v, "n_train": len(train_eval),
         "n_validation": len(val_pos), "n_context": len(context),
-        "calibration": calibrator.method,
+        "calibration": calibrator.method, "predict_batch": foundation.predict_batch(),
     })
     cv.to_csv(OUT_DIR / "calibration_cv_a5.csv", index=False)
+
+
+def tabpfn_batch_check(rows: int = config.TABPFN_BATCH_CHECK_ROWS,
+                       large: int = config.TABPFN_PREDICT_BATCH_LARGE) -> dict:
+    """Addendum C: are TabPFN PDs bit-for-bit the same with calls of ``large`` rows?
+
+    Same fitted model as A5 (same context, same seed). The first ``rows`` loans of
+    the train-evaluation sample are scored in calls of the default size and, inside
+    one call of ``large`` loans, together with the following ones. Only equality and
+    times are kept: no metric is computed.
+    """
+    from pd_model import foundation
+
+    log = _logger("a5")
+    data = stage_a_data("none")
+    xt, yt = data["train"]
+    context, train_eval = foundation.context_and_train_eval(yt)
+    model = foundation.fit_foundation(xt.iloc[context], yt.iloc[context])
+    x = xt.iloc[train_eval[:large]]
+    small, sec_small = _timed(lambda: model.predict_raw(
+        x.iloc[:rows], batch_size=config.TABPFN_PREDICT_BATCH))
+    big, sec_big = _timed(lambda: model.predict_raw(x, batch_size=large))
+    out = {"rows_compared": rows, "default_batch": config.TABPFN_PREDICT_BATCH,
+           "large_batch": large, "seconds_default_batch": sec_small,
+           "seconds_large_batch_call": sec_big,
+           "identical": bool(np.array_equal(small, big[:rows])),
+           "max_abs_diff": float(np.max(np.abs(small - big[:rows])))}
+    log(f"a5 batch check: identical {out['identical']} (max |diff| {out['max_abs_diff']:.3g}); "
+        f"{rows} loans in calls of {config.TABPFN_PREDICT_BATCH}: {sec_small:.0f} s, "
+        f"{large} loans in one call: {sec_big:.0f} s")
+    _update_json(OUT_DIR / "tabpfn_batch_check.json", "a5", out)
+    return out
 
 
 def time_a1(log) -> None:
@@ -631,6 +664,7 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("arm", choices=["a3", "a4", "a6", "a7"])
     c.add_argument("cpu_tag")
     c.add_argument("device_tag")
+    sub.add_parser("tabpfnbatchcheck", help="addendum C: TabPFN PDs equal with large calls?")
     sub.add_parser("report")
     args = parser.parse_args(argv)
     if args.command == "estimate":
@@ -641,6 +675,10 @@ def main(argv: list[str] | None = None) -> None:
         print(device_run(args.arm, args.tag, args.epochs))
     elif args.command == "devicecompare":
         print(json.dumps(device_compare(args.arm, args.cpu_tag, args.device_tag), indent=2))
+    elif args.command == "tabpfnbatchcheck":
+        out = tabpfn_batch_check()
+        print(json.dumps(out, indent=2))
+        sys.exit(0 if out["identical"] else 3)
     elif args.command == "train":
         train(args.arm, args.max_epochs, args.eval_size)
     else:

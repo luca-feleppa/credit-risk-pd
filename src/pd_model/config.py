@@ -343,3 +343,8 @@ TABPFN_EVAL: int = 50_000
 TABPFN_EVAL_FALLBACK: int = 20_000
 TABPFN_TRAIN_EVAL: int = 10_000
 TABPFN_PILOT: int = 1_000
+# Rows per predict_proba call (addendum C): 1,000 unless the bitwise check allows 10,000
+# (environment variable PD_TABPFN_PREDICT_BATCH). Each call re-encodes the context.
+TABPFN_PREDICT_BATCH: int = 1_000
+TABPFN_PREDICT_BATCH_LARGE: int = 10_000
+TABPFN_BATCH_CHECK_ROWS: int = 2_000

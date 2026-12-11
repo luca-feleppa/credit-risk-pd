@@ -15,6 +15,7 @@ environment variable; nothing about the token is read or stored here.
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +37,16 @@ def context_and_train_eval(y_train: pd.Series, seed: int = config.SEED,
     rng = np.random.default_rng(seed)
     evaluation = rng.choice(rest, size=min(n_eval, len(rest)), replace=False)
     return np.sort(context), np.sort(evaluation)
+
+
+def predict_batch() -> int:
+    """Rows per ``predict_proba`` call: ``PD_TABPFN_PREDICT_BATCH`` or the config default.
+
+    Prediction rows attend only to the context, so the batch should change the time
+    (the context is re-encoded at every call) and not the PDs; addendum C checks this
+    bit for bit before a batch other than the default is used.
+    """
+    return int(os.environ.get("PD_TABPFN_PREDICT_BATCH", config.TABPFN_PREDICT_BATCH))
 
 
 def evaluation_sample(n_rows: int, size: int, seed: int = config.SEED) -> np.ndarray:
@@ -81,7 +92,8 @@ class FoundationPD:
     calibrator: Any = None
     fit_seconds: float = 0.0
 
-    def predict_raw(self, X: pd.DataFrame, batch_size: int = 1_000) -> np.ndarray:
+    def predict_raw(self, X: pd.DataFrame, batch_size: int | None = None) -> np.ndarray:
+        batch_size = batch_size or predict_batch()
         x = self.encoder.transform(X[self.encoder.features])
         parts = [self.classifier.predict_proba(x[i:i + batch_size])[:, 1]
                  for i in range(0, len(x), batch_size)]

@@ -175,6 +175,25 @@ def test_foundation_encoder(frame):
     assert out.shape == (3, 5) and np.isfinite(out[:, 4]).all()
 
 
+def test_foundation_predict_batch_default_and_override(frame, monkeypatch):
+    calls = []
+
+    class Stub:
+        def predict_proba(self, x):
+            calls.append(len(x))
+            return np.column_stack([1 - x[:, 1] * 0, x[:, 1] * 0])
+
+    X = frame.drop(columns="y")
+    model = foundation.FoundationPD(foundation.FoundationEncoder.fit(X), Stub())
+    monkeypatch.delenv("PD_TABPFN_PREDICT_BATCH", raising=False)
+    assert foundation.predict_batch() == config.TABPFN_PREDICT_BATCH == 1_000
+    model.predict_raw(X)
+    assert calls == [600]
+    calls.clear()
+    monkeypatch.setenv("PD_TABPFN_PREDICT_BATCH", "250")
+    assert len(model.predict_raw(X)) == 600 and calls == [250, 250, 100]
+
+
 # --------------------------------------------------------------------------
 # Deviations from the cross-state mean (addendum A.4)
 # --------------------------------------------------------------------------

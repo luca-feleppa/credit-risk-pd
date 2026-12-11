@@ -725,3 +725,68 @@ metrica):
 - **Nient'altro:** i thread CPU restano 8, come fissato al §A.5.
 - **Esclusi** perché cambiano l'aritmetica o la procedura: precisione mista, `torch.compile`,
   kernel di attenzione diversi, valutazione della validation meno frequente (contraria al §A.5).
+
+---
+
+## Addendum C — 2026-12-11, scritto durante il training di A6 e prima di A5
+
+Si aggiunge agli addendum A e B senza modificarli.
+
+**Stato al momento della scrittura:**
+- A6 è in training su CPU dalle 18:09;
+- A7 e A5 non sono iniziati;
+- di A5 non esiste alcuna esecuzione su dati reali.
+
+### C.1 Ricerca di risparmi di tempo che non cambiano i risultati (CPU)
+
+Verifiche fatte il 2026-12-11 su modelli e dati sintetici, con i pesi confrontati bit per bit:
+
+| Possibile risparmio | Esito | Decisione |
+|---|---|---|
+| Piano energetico di Windows | già su «Prestazioni migliori» | nessuna modifica |
+| Batch di predizione delle reti, 1.024–8.192 | PD identiche bit per bit; 2.048 è già il più veloce | resta 2.048 (§B.7) |
+| Thread di PyTorch da 8 a 16 | pesi diversi dopo 3 passi (circa 6·10⁻⁷) | escluso; restano 8 (§A.5) |
+| Caricamento dati, rimescolamento, estrazione dei batch | pochi secondi su circa 14 minuti per epoca | nessun guadagno |
+| Attenzione di FT-Transformer con un kernel fuso | cambia l'aritmetica | escluso |
+| Blocchi di predizione di TabPFN più grandi | vedi §C.2 | regola del §C.2 |
+
+### C.2 TabPFN: blocchi di predizione da 10.000 prestiti, solo se le PD restano identiche
+
+**Situazione attuale:**
+- `foundation.py` chiama `predict_proba` su blocchi di 1.000 prestiti. È una scelta di codice,
+  non della pre-registrazione;
+- con le impostazioni predefinite (`fit_mode="fit_preprocessors"`), a ogni chiamata TabPFN ricodifica
+  l'intero contesto di 10.000 prestiti;
+- con blocchi di 1.000, il contesto si ricodifica 60 volte su 60.000 prestiti (50.000 di
+  validation più 10.000 di train).
+
+**Modifica proposta:** blocchi da 10.000 prestiti. In TabPFN i prestiti da predire guardano solo il
+contesto, quindi la dimensione del blocco dovrebbe cambiare solo il tempo.
+
+**Regola, fissata prima di qualsiasi prova:**
+1. Prima si fa la prova di tempo pre-registrata del §4.4, invariata: 1.000 prestiti di
+   validation in una sola chiamata, estrapolazione lineare. Questa prova decide il campione,
+   50.000 oppure 20.000, prima e indipendentemente dal blocco.
+2. Poi si fa il controllo `tabpfnbatchcheck`:
+   - stesso modello di A5 (stesso contesto, seed 42);
+   - i primi 2.000 prestiti del campione di train fuori dal contesto si predicono in blocchi da
+     1.000 e dentro un'unica chiamata da 10.000;
+   - si confrontano le PD con `numpy.array_equal`;
+   - non si calcola alcuna metrica.
+3. A5 usa blocchi da 10.000 **solo se le PD sono identiche bit per bit**. Altrimenti resta a
+   1.000.
+4. Se la chiamata da 10.000 esaurisce la memoria (RAM libera sotto 1,5 GB), A5 resta a 1.000. È
+   il rimedio di memoria del §A.3.
+5. Le impostazioni di TabPFN restano quelle predefinite. `fit_with_cache`, più veloce ma più
+   pesante in memoria, è un'impostazione del modello ed è escluso.
+6. Il blocco usato si registra con i tempi di inferenza (`predict_batch` in `timing.json`).
+
+### C.3 Nota sui tempi di A6
+
+Tra le 18:25 e le 18:39 circa le prove del §C.1, compresa una prova su TabPFN interrotta, sono
+girate in parallelo ad A6 e lo hanno rallentato. Più tardi, i test unitari hanno aggiunto
+qualche secondo.
+- Il tempo di training di A6 contiene questa contesa.
+- Nel rapporto si indicherà accanto al tempo di A6, insieme ai secondi per epoca di
+  `history_a6_ftt.csv`, che permettono di vedere quali epoche ne sono toccate.
+- Il modello non cambia: la contesa altera solo i tempi.
