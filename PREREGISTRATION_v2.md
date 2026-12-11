@@ -547,3 +547,181 @@ Sono dettagli non specificati nel §4, fissati qui prima di vedere qualsiasi ris
   - calibrazione (§4.6) stimata su quel campione di validation;
   - A1 valutato sugli stessi prestiti.
 - **Thread CPU:** il valore predefinito di PyTorch (8, i core fisici).
+
+---
+
+## Addendum B — 2026-12-11, scritto prima del training di A6 e A7
+
+Si aggiunge all'addendum A senza modificarlo. `git diff prereg-v2-freeze -- PREREGISTRATION_v2.md`
+mostra solo gli addendum A e B.
+
+**Stato al momento della scrittura:**
+- A2, A2s, A3 e A4 sono già addestrati, tutti su CPU. Le loro metriche di validation esistono
+  nei file di training.
+- **Di A6 e A7 non esiste alcuna metrica.** Le prove descritte qui conservano solo differenze
+  tra dispositivi e tempi.
+- A5 non è ancora stato eseguito.
+
+### B.1 Cosa si è valutato e cosa ne segue
+
+Per accelerare le reti si è valutato di usare la GPU integrata del portatile al posto della CPU
+prevista dal §4.5 («Tutto gira su CPU (PyTorch in versione CPU)»). L'uso della GPU era
+subordinato a due condizioni:
+- superare il controllo di equivalenza del §B.3, con criteri fissati prima della prima prova;
+- applicare la regola di tempo sul dispositivo usato (§B.5).
+
+**Esito:** FT-Transformer non supera il controllo (§B.4). **A6 e A7 si addestrano quindi su CPU**,
+nello stesso ambiente di A3 e A4, come prevede il §4.5. **Nessun modello dei risultati usa la
+GPU.** L'ambiente GPU e il controllo restano documentati per trasparenza.
+
+**Cosa non cambia:**
+- architetture, iperparametri, pazienza, seed, preprocessing, early stopping e calibrazione
+  restano quelli dei §4.2–4.6 e dell'addendum A;
+- A5 (TabPFN) resta su CPU, nella configurazione del §4.4.
+
+### B.2 Ambiente GPU (sperimentale)
+
+| Componente | Versione |
+|---|---|
+| GPU | AMD Radeon 780M integrata (gfx1103), memoria condivisa con la RAM |
+| Driver AMD | 32.0.32029.2010 (18 novembre 2026) |
+| Sistema operativo | Windows 11 Pro, build 26300 |
+| Python | 3.12.14, perché la build di PyTorch è per cp312; l'ambiente principale usa 3.11.16 |
+| PyTorch | `2.10.0+rocm7.14.0a20260611`, build nightly ROCm per Windows di AMD, indice `https://rocm.nightlies.amd.com/v2/gfx110X-all/` |
+| ROCm SDK | `rocm-sdk-core`, `rocm-sdk-libraries-gfx110x-all` 7.14.0a20260611 |
+| Altre librerie | identiche a `uv.lock`: `tabm` 0.0.3, `rtdl_revisiting_models` 0.0.2, numpy 2.2.6, pandas 3.1.2, scikit-learn 1.9.1, LightGBM 4.7.0 |
+
+- **Sperimentale.** Ambiente nightly, non supportato ufficialmente per questa combinazione di
+  sistema operativo e GPU.
+- **Separazione.** Vive fuori dal progetto (`~/.venvs/credit-risk-gpu`) e non modifica `.venv`
+  né `uv.lock`. Le istruzioni per ricrearlo sono nel README.
+- **Solo CPU.** Il progetto funziona anche senza GPU.
+- **Riproducibilità.** Un training su GPU non è riproducibile bit per bit, per l'ordine non
+  deterministico di alcune somme nel backward. Una ripetizione può differire per arrotondamenti,
+  nei limiti verificati al §B.3.
+
+### B.3 Controllo di equivalenza CPU/GPU: criteri
+
+I criteri sono stati fissati il 2026-12-11, prima di qualsiasi prova su GPU, e scritti nel codice
+(`stage_a.py`, costanti `DEVICE_*`).
+
+**Procedura:**
+- prima configurazione del braccio, 3 epoche sulla CPU e sulla GPU;
+- stesso seed, pesi iniziali generati sulla CPU, stesso ordine dei batch, float32;
+- dopo ogni epoca, PD sull'intera validation 2014;
+- i modelli di prova si scartano;
+- si conservano solo differenze e tempi, nessuna AUC in sé.
+
+**Criteri:**
+- **equivalenza:** |AUC_CPU − AUC_GPU| ≤ 0,001 sulla validation dopo l'ultima epoca, e correlazione
+  tra le PD di validation ≥ 0,999;
+- **uso della GPU:** solo se c'è equivalenza **e** se lo speedup è ≥ 1,5. Lo speedup è il rapporto
+  tra le mediane dei secondi per epoca, prima esclusa, con la validation inclusa;
+- se un criterio non è soddisfatto, il braccio resta su CPU.
+
+**Svolgimento:**
+1. Prima versione: CPU e GPU nello stesso processo, quindi la CPU della build ROCm.
+   - TabM (A3): superata, vedi §B.4.
+   - FT-Transformer: un primo tentativo con batch di predizione 8.192 si è interrotto prima di
+     produrre risultati. Il secondo, con batch 2.048, è stato fermato dopo 4,5 ore ancora nelle
+     epoche su CPU, senza alcun risultato.
+2. Causa: la build ROCm usa OpenBLAS invece di MKL.
+   - Prodotto di matrici 2.048 × 2.048: 975 ms contro 41 ms.
+   - Un'epoca di FT-Transformer su quella CPU costa circa 2,4 ore.
+   - Lo speedup misurato così sarebbe gonfiato.
+3. Versione definitiva, **con criteri invariati**:
+   - la prova CPU gira nell'**ambiente principale** (PyTorch 2.15.0+cpu con MKL, lo stesso di A3
+     e A4), quella GPU nell'ambiente del §B.2 (comandi `devicerun` e `devicecompare`);
+   - si registra se pesi iniziali e ordine dei batch coincidono tra i due ambienti (impronte
+     SHA-256);
+   - il confronto include così anche la differenza di versione di PyTorch, oltre a quella di
+     dispositivo.
+
+### B.4 Controllo di equivalenza: risultati
+
+Il controllo riguarda A3 (TabM, configurazione 2 × 256) e A6 (FT-Transformer predefinito). A4 e A7
+hanno le stesse architetture con 5 feature in più (le 3 macro statali e i loro flag), quindi
+valgono gli stessi esiti.
+
+| | TabM (A3, 2 × 256) | FT-Transformer (A6) |
+|---|---|---|
+| Ambiente CPU | PyTorch 2.15.0+cpu, 8 thread | idem |
+| Ambiente GPU | PyTorch 2.10.0+rocm, Radeon 780M | idem |
+| Stessi pesi iniziali (SHA-256) | sì | sì |
+| Stesso ordine dei batch (SHA-256) | sì | sì |
+| \|AUC_CPU − AUC_GPU\| (soglia ≤ 0,001) | 0,00009 ✓ | 0,00013 ✓ |
+| Correlazione delle PD (soglia ≥ 0,999) | 0,99987 ✓ | **0,99784 ✗** |
+| Massima differenza assoluta delle PD | 0,012 | 0,035 |
+| Secondi per epoca, CPU (3 epoche) | 64 / 63 / 63 | 738 / 804 / 829 |
+| Secondi per epoca, GPU (3 epoche) | 26 / 24 / 24 | 465 / 463 / 463 |
+| Speedup (soglia ≥ 1,5) | 2,59 ✓ | 1,76 ✓ |
+| **Esito** | equivalente, GPU utilizzabile | **non equivalente: resta su CPU** |
+
+- **Prima versione del controllo** (stessa build ROCm), per TabM:
+  - |ΔAUC| 0,00007 e correlazione 0,99987;
+  - speedup 8,79, gonfiato dalla CPU lenta della build ROCm.
+- **Non si cerca la causa della differenza di FT-Transformer.** Potrebbe venire dal dispositivo
+  o dalla versione di PyTorch, che qui cambiano insieme. Il criterio era fissato prima e **non si
+  rilassa dopo averlo visto fallire**.
+- **TabM supera il controllo, ma A3 e A4 sono già addestrati su CPU**, quindi la GPU non viene
+  usata per nessun braccio.
+
+### B.5 Regola delle 8 ore sul dispositivo usato
+
+La regola delle 8 ore (§4.5 e §A.3) si applica al **tempo misurato sul dispositivo effettivamente
+usato per il training**, con lo stesso metodo: prima epoca della prima configurazione × epoche
+massime × configurazioni, validation inclusa.
+
+- **Stima di A6 sulla GPU** (2026-12-11, 17:10, batch di predizione 2.048): 468,8 s × 50 × 1 =
+  6,51 ore. Conservata in `estimates.json` sotto la chiave `a6_gpu`; non si usa, perché A6 non
+  gira sulla GPU.
+- **Stima di A6 sulla CPU**, quella che vale: misurata il 2026-12-11 alle 18:10 nell'ambiente
+  principale (8 thread, batch di predizione 2.048):
+  - prima epoca 828,4 s × 50 epoche × 1 configurazione = **11,5 ore**, sopra le 8 ore;
+  - **rimedio pre-registrato (§4.5, punto 1):** il massimo di epoche si dimezza a **25**, con la
+    stessa pazienza 5. Stima dopo il rimedio: 828,4 s × 25 = **5,75 ore**, sotto le 8 ore;
+  - **A6 si addestra su CPU con 25 epoche massime.** La decisione dipende solo dalla stima di
+    tempo.
+- **A7** si stima sulla CPU subito prima del suo training, con la stessa regola e gli stessi
+  rimedi (prima 25 epoche, poi "non eseguito" con decisione dell'utente).
+
+### B.6 Tempi nel rapporto
+
+- **Indicazione del dispositivo.** Ogni tempo di training o di inferenza si riporta sempre con il
+  dispositivo, per esempio "CPU (8 thread)" oppure "GPU (Radeon 780M)". La colonna `device` è in
+  `reports/tables/p2_timing.md`.
+- **Nessun confronto tra dispositivi.** I tempi su CPU e su GPU non si confrontano tra loro.
+- **Unica eccezione.** Lo speedup del §B.4, che serve solo alla decisione sul dispositivo.
+- **Situazione attuale.** Tutti i tempi del training dello stadio A sono su CPU (8 thread).
+  - I tempi su GPU compaiono solo qui, nel controllo e nel profilo.
+  - Restano non confrontabili con quelli dei bracci.
+
+### B.7 Ottimizzazioni che non cambiano il modello
+
+Prima del controllo si era profilata un'epoca di A6 sulla GPU (modello di prova scartato, nessuna
+metrica):
+
+| Fase | Secondi per epoca |
+|---|---|
+| forward (training) | 122,7 |
+| backward | 233,6 |
+| passo dell'ottimizzatore | 0,9 |
+| estrazione dei batch, rimescolamento, loss, lettura della loss | 0,35 |
+| predizione sulla validation, batch 1.024 / 2.048 / 4.096 | 100,6 / 109,2 / 112,1 |
+| calcolo dell'AUC | 0,03 |
+| caricamento e preprocessing dei dati (una volta per esecuzione) | 4,7 |
+
+- **Su GPU:** il tempo è quasi tutto calcolo della rete, e un batch di predizione da 1.024 avrebbe
+  fatto risparmiare circa il 2% con PD identiche.
+- **Su CPU**, dove gira A6, si applica solo una modifica: **batch di predizione 2.048** invece di
+  8.192 (`PD_PREDICT_BATCH=2048`) per A6 e A7.
+  - Serve a contenere la memoria dell'attenzione di FT-Transformer: a 8.192 righe le sole
+    matrici di attenzione di un blocco occupano circa 1,7 GB.
+  - Un primo tentativo del controllo a 8.192 si era interrotto prima di produrre risultati.
+  - È coerente con il §A.3, che prevede la riduzione del batch di inferenza come rimedio di
+    memoria.
+  - Cambia solo quante righe passano insieme in predizione, non il modello né il training.
+  - A3 e A4 hanno usato 8.192.
+- **Nient'altro:** i thread CPU restano 8, come fissato al §A.5.
+- **Esclusi** perché cambiano l'aritmetica o la procedura: precisione mista, `torch.compile`,
+  kernel di attenzione diversi, valutazione della validation meno frequente (contraria al §A.5).

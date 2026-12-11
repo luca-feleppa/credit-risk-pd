@@ -215,6 +215,64 @@ uv sync            # crea .venv con Python 3.11 e tutte le dipendenze (dev inclu
 
 Poi scarica i dati come descritto in [Dati e perimetro](#2-dati-e-perimetro).
 
+### Ambiente GPU facoltativo (Parte 2, sperimentale)
+
+**Il progetto funziona anche solo su CPU.** `uv sync` basta per l'intera pipeline, Parte 2
+compresa. La GPU può solo accelerare le reti neurali dello stadio A (TabM e FT-Transformer), e
+solo dopo un controllo di equivalenza CPU/GPU con criteri fissati in anticipo (addendum B di
+[PREREGISTRATION_v2.md](PREREGISTRATION_v2.md)).
+
+**In questo repository tutti i modelli sono addestrati su CPU.** Gli esiti del controllo:
+- TabM lo supera, ma A3 e A4 erano già stati addestrati su CPU;
+- FT-Transformer non lo supera: la correlazione delle PD è 0,9978, sotto la soglia di 0,999.
+
+L'ambiente GPU resta documentato per chi vuole ripetere il controllo.
+
+Ambiente usato:
+- Windows 11, AMD Radeon 780M integrata (gfx1103), driver AMD 32.0.32029.2010;
+- Python 3.12, la versione per cui è compilata la build di PyTorch usata (wheel `cp312`);
+- PyTorch `2.10.0+rocm7.14.0a20260611`, una build nightly ROCm per Windows di AMD.
+
+**È un ambiente sperimentale, non supportato ufficialmente** per questa combinazione di
+sistema operativo e GPU. Le build nightly vengono rimosse dopo un po' di tempo. Se quella indicata
+non c'è più, se ne usa una più recente e si ripete il controllo CPU/GPU.
+
+L'ambiente sta fuori dal progetto, così non tocca `.venv` né `uv.lock`. Comandi in PowerShell:
+
+```powershell
+$gpu = "$HOME\.venvs\credit-risk-gpu"
+uv venv $gpu --python 3.12
+# 1. PyTorch ROCm (per le GPU della famiglia gfx110X; con una GPU NVIDIA si usa invece la
+#    build CUDA indicata su pytorch.org)
+uv pip install --python $gpu\Scripts\python.exe `
+    --index-url https://rocm.nightlies.amd.com/v2/gfx110X-all/ "torch==2.10.0+rocm7.14.0a20260611"
+# 2. Le altre librerie da PyPI, alle stesse versioni di uv.lock (torch resta quello ROCm)
+uv pip install --python $gpu\Scripts\python.exe pandas==3.1.2 numpy==2.2.6 pyarrow==26.0.1 `
+    scikit-learn==1.9.1 lightgbm==4.7.0 optbinning==1.1.0 statsmodels==0.15.0 `
+    matplotlib==3.11.2 joblib==1.6.0 tabm==0.0.3 rtdl-revisiting-models==0.0.2
+```
+
+Uso. PyTorch ROCm presenta la GPU AMD come dispositivo `cuda`:
+
+```powershell
+$env:PYTHONPATH = "src"           # il pacchetto si usa dai sorgenti, senza installarlo
+$env:PD_PREDICT_BATCH = "2048"    # batch di predizione più piccolo: meno memoria, stesso modello
+# controllo di equivalenza (criteri nell'addendum B): una prova per ambiente, poi il confronto
+$env:PD_TORCH_DEVICE = "cuda"
+& $gpu\Scripts\python.exe -m pd_model.stage_a devicerun a6 gpu       # ambiente GPU
+$env:PD_TORCH_DEVICE = "cpu"; Remove-Item Env:PYTHONPATH
+uv run python -m pd_model.stage_a devicerun a6 cpu_main                # ambiente principale
+uv run python -m pd_model.stage_a devicecompare a6 cpu_main gpu
+$env:PYTHONPATH = "src"
+# solo se il controllo è superato: stima e training sulla GPU
+$env:PD_TORCH_DEVICE = "cuda"
+& $gpu\Scripts\python.exe -m pd_model.stage_a estimate a6
+& $gpu\Scripts\python.exe -m pd_model.stage_a train a6
+```
+
+Senza `PD_TORCH_DEVICE` tutto gira su CPU. Ogni tempo registrato riporta il dispositivo usato.
+I tempi su CPU e su GPU non sono confrontabili tra loro.
+
 ### Comandi
 
 Con `make` disponibile basta `make <target>`. Su Windows, o in generale senza `make`, ogni target ha
