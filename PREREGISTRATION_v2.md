@@ -675,7 +675,7 @@ massime × configurazioni, validation inclusa.
 - **Stima di A6 sulla GPU** (2026-12-11, 17:10, batch di predizione 2.048): 468,8 s × 50 × 1 =
   6,51 ore. Conservata in `estimates.json` sotto la chiave `a6_gpu`; non si usa, perché A6 non
   gira sulla GPU.
-- **Stima di A6 sulla CPU**, quella che vale: misurata il 2026-12-11 alle 18:10 nell'ambiente
+- **Stima di A6 sulla CPU**, quella che vale: misurata il 2026-12-11 alle 18:08 nell'ambiente
   principale (8 thread, batch di predizione 2.048):
   - prima epoca 828,4 s × 50 epoche × 1 configurazione = **11,5 ore**, sopra le 8 ore;
   - **rimedio pre-registrato (§4.5, punto 1):** il massimo di epoche si dimezza a **25**, con la
