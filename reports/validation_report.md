@@ -568,3 +568,45 @@ Non è adatto, così com'è, a fornire **livelli di PD** per il 2015 e oltre.
 - **Reject inference**, per stimare l'effetto della selezione dei soli prestiti approvati.
 - **LGD ed EAD**, per passare dalla PD alla perdita attesa e valutare il valore economico dello
   score con una curva di profitto invece del solo Gini.
+
+## 8. Parte 2 (in corso): note sullo stadio A
+
+Sezione provvisoria. Si completa al milestone P2-5 con i risultati dello stadio A e dello stadio
+B. Riferimenti: [PREREGISTRATION_v2.md](../PREREGISTRATION_v2.md), addendum B, C e D.
+
+### 8.1 Dispositivo di calcolo: controllo CPU/GPU
+
+Prima di addestrare A6 e A7 si è verificato se la GPU integrata (AMD Radeon 780M, PyTorch ROCm
+sperimentale) desse risultati equivalenti alla CPU. I criteri erano fissati prima della prova.
+Prove sulla prima configurazione, 3 epoche, stesso seed, stessi pesi iniziali e stesso ordine dei
+batch:
+
+| Misura | Criterio | TabM (A3) | FT-Transformer (A6) |
+|---|---|---|---|
+| \|AUC_CPU − AUC_GPU\| | ≤ 0,001 | 0,00009 | 0,00013 |
+| Correlazione delle PD | ≥ 0,999 | 0,99987 | **0,99784** |
+| Speedup | ≥ 1,5 | 2,59 | 1,76 |
+| Esito | — | equivalente | **non equivalente** |
+
+- **Conseguenza.** Il criterio sulla correlazione non è superato per FT-Transformer, quindi A6 e
+  A7 sono addestrati su CPU, come A3 e A4. **Nessun modello dei risultati usa la GPU.**
+- **Cause possibili, non indagate e senza conclusioni:**
+  - generatori casuali diversi per il dropout su CPU e GPU: con FT-Transformer (dropout 0,1–0,2)
+    due addestramenti possono divergere anche senza errori numerici, mentre TabM (dropout 0,1)
+    ha superato il controllo;
+  - versioni di PyTorch diverse;
+  - ordine delle operazioni in virgola mobile.
+- **Tempi.** I tempi di training si riportano sempre con il dispositivo. I tempi su CPU e su GPU
+  non si confrontano tra loro.
+
+### 8.2 Limiti noti dello stadio A
+
+- **Epoche dimezzate per FT-Transformer.** A6 e A7 hanno usato 25 epoche massime invece delle 50
+  pre-registrate, per il rimedio della regola di tempo: su CPU le stime erano 11,5 e 13,0 ore con
+  50 epoche.
+- **A6 senza plateau.** L'epoca migliore di A6 è la 22 su 25, senza early stopping e senza un
+  plateau chiaro dell'AUC di validation. FT-Transformer potrebbe quindi essere **sottostimato**
+  rispetto alla sua configurazione pre-registrata.
+- **Tempo di A6 contaminato.** Il tempo di training di A6 (5,79 ore su CPU) include qualche
+  minuto di contesa con prove diagnostiche nell'epoca 2, durata 1.009 s contro circa 828 s delle
+  altre (addendum C.3). Il modello non cambia.

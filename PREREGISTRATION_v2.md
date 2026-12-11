@@ -790,3 +790,66 @@ qualche secondo.
 - Nel rapporto si indicherà accanto al tempo di A6, insieme ai secondi per epoca di
   `history_a6_ftt.csv`, che permettono di vedere quali epoche ne sono toccate.
 - Il modello non cambia: la contesa altera solo i tempi.
+
+---
+
+## Addendum D — 2026-12-12, note di documentazione dopo il training di A6 (A7 in corso)
+
+Si aggiunge agli addendum A, B e C senza modificarli. Non cambia nessuna scelta: registra fatti,
+cause possibili e limiti.
+
+### D.1 Cronologia dei commit rispetto ai training
+
+| Evento | Data e ora | Commit |
+|---|---|---|
+| Addendum B: controllo CPU/GPU, A6 e A7 su CPU, regola delle 8 ore, rimedio a 25 epoche | 2026-12-11 18:09:01 | `04f35ce` |
+| **Avvio del training di A6** (processo) | 2026-12-11 18:09:33 | — |
+| Correzione dell'orario della stima di A6 nell'addendum B (18:10 → 18:08, dal log) | 2026-12-11 18:09:53 | `99cde05` |
+| Addendum C: blocchi di predizione di TabPFN, nota sulla contesa | 2026-12-11 18:52:59 | `ba690c6` |
+| Fine del training di A6 | 2026-12-12 00:02 | — |
+| Avvio del training di A7 | 2026-12-12 00:18 | — |
+
+- **Addendum B:** committato **prima** dell'avvio di A6.
+- **Addendum C:** committato **durante** il training di A6, all'epoca 3, e lo dichiara nel suo
+  testo. Precede A7 e A5. Riguarda solo A5 e i tempi di A6, non il modello A6.
+- **Correzione `99cde05`:** cambia solo l'orario di una misura, non una regola.
+
+### D.2 Controllo CPU/GPU su FT-Transformer: valori contro i criteri
+
+I dettagli sono al §B.4. Valori di A6, prima configurazione, 3 epoche, CPU nell'ambiente
+principale e GPU nell'ambiente ROCm:
+
+| Misura | Valore | Criterio | Esito |
+|---|---|---|---|
+| \|AUC_CPU − AUC_GPU\| sulla validation | 0,00013 | ≤ 0,001 | superato |
+| Correlazione delle PD di validation | 0,99784 | ≥ 0,999 | **non superato** |
+| Speedup (mediana dei secondi per epoca, prima esclusa) | 1,76 | ≥ 1,5 | superato |
+| Esito complessivo | non equivalente | — | **A6 e A7 su CPU** |
+
+### D.3 Cause possibili della differenza, senza conclusioni
+
+Non sono state indagate. Il criterio era fissato prima e la decisione non dipende dalla causa.
+Si elencano solo per completezza:
+
+1. **Generatori casuali diversi per il dropout.** Con lo stesso seed, CPU e GPU estraggono le
+   maschere di dropout da generatori diversi: Mersenne Twister sulla CPU, Philox sulla GPU. I
+   due addestramenti seguono quindi traiettorie diverse anche senza alcun errore numerico, come
+   due seed diversi. FT-Transformer ha dropout di attenzione 0,2 e dropout FFN 0,1 (valori
+   predefiniti degli autori). TabM, che ha superato il controllo, ha dropout 0,1.
+2. **Versioni di PyTorch diverse:** 2.15.0 con MKL sulla CPU, 2.10.0 ROCm sulla GPU.
+3. **Ordine delle operazioni in virgola mobile** diverso tra i kernel CPU e quelli GPU.
+
+Nel controllo queste fonti agiscono insieme e non si possono separare.
+
+### D.4 Limiti di A6 e A7 dovuti alle epoche
+
+- **Epoche dimezzate.** A6 e A7 sono stati addestrati con **25 epoche massime invece delle 50**
+  del §4.3, per il rimedio pre-registrato del §4.5. Le stime su CPU superavano le 8 ore con 50
+  epoche: 11,5 ore per A6, 13,0 per A7.
+- **A6 senza plateau.** L'epoca migliore di A6 è la **22 su 25**; l'early stopping, con pazienza
+  5, non è scattato. Nelle ultime epoche l'AUC di validation oscilla senza un plateau chiaro.
+- **Conseguenza.** FT-Transformer potrebbe essere **sottostimato** rispetto alla configurazione
+  pre-registrata. Un esito negativo di A6 − A1 o di A7 − A6 va letto anche alla luce di questo
+  limite.
+- **A7.** L'epoca migliore si conoscerà a fine training e si riporterà nel rapporto con lo stesso
+  criterio.
