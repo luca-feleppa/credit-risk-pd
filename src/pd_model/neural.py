@@ -18,6 +18,8 @@ another one (``cuda`` for a ROCm or CUDA build of PyTorch, ``dml`` for
 DirectML). Weights are initialised and batches are shuffled on the CPU with the
 same seed whatever the device, and arithmetic stays in float32, so a GPU run
 differs from a CPU run only by floating-point rounding and dropout draws.
+``PD_PREDICT_BATCH`` overrides the prediction batch (``config.NN_PREDICT_BATCH``)
+to save memory: it changes no prediction, only how many rows go through at once.
 """
 
 from __future__ import annotations
@@ -46,6 +48,11 @@ def torch_device() -> torch.device:
 
         return torch_directml.device()
     return torch.device(name)
+
+
+def predict_batch() -> int:
+    """Rows per prediction batch: ``PD_PREDICT_BATCH`` or ``config.NN_PREDICT_BATCH``."""
+    return int(os.environ.get("PD_PREDICT_BATCH", config.NN_PREDICT_BATCH))
 
 
 def device_label() -> str:
@@ -227,11 +234,13 @@ class Arrays:
 
 
 def predict_proba(model: nn.Module, data: Arrays,
-                  batch_size: int = config.NN_PREDICT_BATCH) -> np.ndarray:
+                  batch_size: int | None = None) -> np.ndarray:
     """PD: sigmoid of the logits, averaged over the ensemble members.
 
-    Runs on the device of the model's parameters.
+    Runs on the device of the model's parameters, ``batch_size`` rows at a time
+    (default: ``predict_batch()``).
     """
+    batch_size = batch_size or predict_batch()
     model.eval()
     data = data.to(next(model.parameters()).device)
     out = []

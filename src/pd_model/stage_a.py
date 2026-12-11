@@ -24,6 +24,8 @@ Commands::
     python -m pd_model.stage_a train ARM      # fit, calibrate, save predictions and times
     python -m pd_model.stage_a train a1       # time the frozen Part 1 configuration
     python -m pd_model.stage_a devicecheck ARM DEVICE  # CPU vs GPU equivalence and speed
+    python -m pd_model.stage_a devicerun ARM TAG       # half of a check across environments
+    python -m pd_model.stage_a devicecompare ARM CPU_TAG DEVICE_TAG
     python -m pd_model.stage_a report         # tables on train and validation
 
 The device of the networks is CPU unless ``PD_TORCH_DEVICE`` says otherwise
@@ -237,60 +239,74 @@ DEVICE_MIN_CORRELATION = 0.999
 DEVICE_MIN_SPEEDUP = 1.5
 
 
-def device_check(arm_name: str, device: str, epochs: int = 3) -> dict:
-    """Train the first configuration of an arm for a few epochs on CPU and on ``device``.
+def _sha256(tensors: list) -> str:
+    import hashlib
 
-    Same seed, same initial weights (drawn on the CPU), same batch order, float32
-    on both. Only differences between the two runs are kept: the absolute
-    difference of the validation AUC after the last epoch, the correlation and
-    the largest absolute difference of the validation PDs, and the seconds per
-    epoch (median of the epochs after the first, which includes warm-up). The
-    trial models are discarded.
+    h = hashlib.sha256()
+    for t in tensors:
+        h.update(t.detach().to("cpu").contiguous().numpy().tobytes())
+    return h.hexdigest()
+
+
+def _device_trial(arm_name: str, epochs: int, log: Callable[[str], None]) -> dict:
+    """First configuration of an arm, ``epochs`` epochs on the current device.
+
+    The device is the one named by ``PD_TORCH_DEVICE``. Returns the validation
+    PDs after the last epoch, the seconds of each epoch (training plus the
+    validation pass) and fingerprints of the initial weights and of the batch
+    order, so that runs in different environments can be shown to start alike.
     """
-    import os
+    import torch
 
     from pd_model import neural
-    from pd_model.evaluate import auc
 
-    arm, log = ARMS[arm_name], _logger("device_check")
+    arm = ARMS[arm_name]
     data = stage_a_data(arm.macro_set)
     (xt, yt), (xv, yv) = data["train"], data["validation"]
     pre = neural.TabularPreprocessor.fit(xt)
     train, val = neural.Arrays.make(pre, xt, yt), neural.Arrays.make(pre, xv, yv)
     spec = (neural.tabm_specs() if arm.family == "tabm" else neural.ftt_specs())[0]
-    runs: dict[str, dict] = {}
-    previous = os.environ.get("PD_TORCH_DEVICE")
-    try:
-        for dev in ("cpu", device):
-            os.environ["PD_TORCH_DEVICE"] = dev
-            model, opt, gen, tr, va = neural._setup(spec, pre, train, val, config.SEED)
-            seconds = []
-            for _ in range(epochs):
-                t0 = time.perf_counter()
-                neural._train_epoch(model, opt, tr, gen, config.NN_BATCH_SIZE)
-                pred = neural.predict_proba(model, va)
-                seconds.append(time.perf_counter() - t0)
-            runs[dev] = {"pred": pred, "seconds": seconds, "label": neural.device_label()}
-            log(f"device check {arm_name} on {runs[dev]['label']}: "
-                + ", ".join(f"{s:.0f} s" for s in seconds))
-    finally:
-        if previous is None:
-            os.environ.pop("PD_TORCH_DEVICE", None)
-        else:
-            os.environ["PD_TORCH_DEVICE"] = previous
-    p_cpu, p_dev = runs["cpu"]["pred"], runs[device]["pred"]
-    y = yv.to_numpy()
-    sec_cpu = float(np.median(runs["cpu"]["seconds"][1:] or runs["cpu"]["seconds"]))
-    sec_dev = float(np.median(runs[device]["seconds"][1:] or runs[device]["seconds"]))
+    model, opt, gen, tr, va = neural._setup(spec, pre, train, val, config.SEED)
+    init_sha = _sha256(list(model.state_dict().values()))
+    orders, seconds = [], []
+    for _ in range(epochs):
+        probe = torch.Generator().manual_seed(0)
+        probe.set_state(gen.get_state())
+        orders.append(torch.randperm(len(tr), generator=probe))
+        t0 = time.perf_counter()
+        neural._train_epoch(model, opt, tr, gen, config.NN_BATCH_SIZE)
+        pred = neural.predict_proba(model, va)
+        seconds.append(time.perf_counter() - t0)
+    label = neural.device_label()
+    log(f"device trial {arm_name} on {label}, torch {torch.__version__}: "
+        + ", ".join(f"{s:.0f} s" for s in seconds))
+    return {"arm": arm_name, "configuration": spec.label(), "epochs": epochs,
+            "predict_batch": neural.predict_batch(), "label": label,
+            "torch": torch.__version__, "init_sha256": init_sha,
+            "order_sha256": _sha256(orders), "seconds": seconds, "pred": pred,
+            "y": yv.to_numpy()}
+
+
+def _compare_trials(ref: dict, dev: dict) -> dict:
+    """Differences between a CPU trial and a trial on another device (criteria above)."""
+    from pd_model.evaluate import auc
+
+    p_ref, p_dev, y = ref["pred"], dev["pred"], ref["y"]
+    sec_ref = float(np.median(ref["seconds"][1:] or ref["seconds"]))
+    sec_dev = float(np.median(dev["seconds"][1:] or dev["seconds"]))
     out = {
-        "arm": arm_name, "configuration": spec.label(), "epochs": epochs,
-        "cpu": runs["cpu"]["label"], "device": runs[device]["label"],
-        "cpu_epoch_seconds": runs["cpu"]["seconds"],
-        "device_epoch_seconds": runs[device]["seconds"],
-        "speedup": sec_cpu / sec_dev,
-        "abs_auc_diff": float(abs(auc(y, p_cpu) - auc(y, p_dev))),
-        "pd_correlation": float(np.corrcoef(p_cpu, p_dev)[0, 1]),
-        "pd_max_abs_diff": float(np.max(np.abs(p_cpu - p_dev))),
+        "arm": ref["arm"], "configuration": ref["configuration"], "epochs": ref["epochs"],
+        "predict_batch": dev["predict_batch"],
+        "cpu": ref["label"], "cpu_torch": ref["torch"],
+        "device": dev["label"], "device_torch": dev["torch"],
+        "same_initial_weights": ref["init_sha256"] == dev["init_sha256"],
+        "same_batch_order": ref["order_sha256"] == dev["order_sha256"],
+        "cpu_epoch_seconds": list(ref["seconds"]),
+        "device_epoch_seconds": list(dev["seconds"]),
+        "speedup": sec_ref / sec_dev,
+        "abs_auc_diff": float(abs(auc(y, p_ref) - auc(y, p_dev))),
+        "pd_correlation": float(np.corrcoef(p_ref, p_dev)[0, 1]),
+        "pd_max_abs_diff": float(np.max(np.abs(p_ref - p_dev))),
         "criteria": {"max_auc_diff": DEVICE_MAX_AUC_DIFF,
                      "min_correlation": DEVICE_MIN_CORRELATION,
                      "min_speedup": DEVICE_MIN_SPEEDUP},
@@ -298,9 +314,69 @@ def device_check(arm_name: str, device: str, epochs: int = 3) -> dict:
     out["equivalent"] = (out["abs_auc_diff"] <= DEVICE_MAX_AUC_DIFF
                          and out["pd_correlation"] >= DEVICE_MIN_CORRELATION)
     out["use_device"] = out["equivalent"] and out["speedup"] >= DEVICE_MIN_SPEEDUP
-    log(f"device check {arm_name}: speedup {out['speedup']:.2f}, |dAUC| "
-        f"{out['abs_auc_diff']:.5f}, corr {out['pd_correlation']:.5f} -> use {out['use_device']}")
+    return out
+
+
+def device_check(arm_name: str, device: str, epochs: int = 3) -> dict:
+    """Train the first configuration of an arm for a few epochs on CPU and on ``device``.
+
+    One process, so one PyTorch build. Same seed, same initial weights (drawn on
+    the CPU), same batch order, float32 on both. Only differences between the
+    two runs are kept: the absolute difference of the validation AUC after the
+    last epoch, the correlation and the largest absolute difference of the
+    validation PDs, and the seconds per epoch (median of the epochs after the
+    first, which includes warm-up). The trial models are discarded.
+    """
+    import os
+
+    log = _logger("device_check")
+    runs: dict[str, dict] = {}
+    previous = os.environ.get("PD_TORCH_DEVICE")
+    try:
+        for dev in ("cpu", device):
+            os.environ["PD_TORCH_DEVICE"] = dev
+            runs[dev] = _device_trial(arm_name, epochs, log)
+    finally:
+        if previous is None:
+            os.environ.pop("PD_TORCH_DEVICE", None)
+        else:
+            os.environ["PD_TORCH_DEVICE"] = previous
+    out = _compare_trials(runs["cpu"], runs[device])
+    _log_comparison(log, out)
     _update_json(DEVICE_CHECK_FILE, f"{arm_name}_{device}", out)
+    return out
+
+
+def _log_comparison(log: Callable[[str], None], out: dict) -> None:
+    log(f"device check {out['arm']} ({out['cpu_torch']} vs {out['device_torch']}): speedup "
+        f"{out['speedup']:.2f}, |dAUC| {out['abs_auc_diff']:.5f}, corr "
+        f"{out['pd_correlation']:.5f}, same init {out['same_initial_weights']}, same order "
+        f"{out['same_batch_order']} -> use {out['use_device']}")
+
+
+def device_trial_file(arm_name: str, tag: str) -> Path:
+    return OUT_DIR / f"device_trial_{arm_name}_{tag}.joblib"
+
+
+def device_run(arm_name: str, tag: str, epochs: int = 3) -> Path:
+    """Half of a check across environments: one trial on the current device, saved.
+
+    Lets the CPU reference run in the main environment (CPU build of PyTorch)
+    and the GPU run in the GPU environment; ``device_compare`` then compares them.
+    """
+    trial = _device_trial(arm_name, epochs, _logger("device_check"))
+    path = device_trial_file(arm_name, tag)
+    joblib.dump(trial, path)
+    return path
+
+
+def device_compare(arm_name: str, cpu_tag: str, device_tag: str) -> dict:
+    """Compare two saved trials (``device_run``) with the criteria fixed above."""
+    ref = joblib.load(device_trial_file(arm_name, cpu_tag))
+    dev = joblib.load(device_trial_file(arm_name, device_tag))
+    out = _compare_trials(ref, dev)
+    _log_comparison(_logger("device_check"), out)
+    _update_json(DEVICE_CHECK_FILE, f"{arm_name}_{device_tag}_vs_{cpu_tag}", out)
     return out
 
 
@@ -386,7 +462,8 @@ def train_network(arm: Arm, log, max_epochs: int | None) -> None:
     _score_and_save(arm, model, data, seconds, log,
                     {"selected": best.spec.label(), "max_epochs": specs[0].max_epochs,
                      "features": xt.shape[1], "torch_threads": _torch_threads(),
-                     "device": neural.device_label()})
+                     "device": neural.device_label(),
+                     "predict_batch": neural.predict_batch()})
 
 
 def _torch_threads() -> int:
@@ -546,12 +623,24 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("arm", choices=["a3", "a4", "a6", "a7"])
     d.add_argument("device", help="cuda (ROCm or CUDA build) or dml (DirectML)")
     d.add_argument("--epochs", type=int, default=3)
+    r = sub.add_parser("devicerun", help="one trial on PD_TORCH_DEVICE, saved under TAG")
+    r.add_argument("arm", choices=["a3", "a4", "a6", "a7"])
+    r.add_argument("tag", help="e.g. cpu_main or gpu")
+    r.add_argument("--epochs", type=int, default=3)
+    c = sub.add_parser("devicecompare", help="compare two saved trials")
+    c.add_argument("arm", choices=["a3", "a4", "a6", "a7"])
+    c.add_argument("cpu_tag")
+    c.add_argument("device_tag")
     sub.add_parser("report")
     args = parser.parse_args(argv)
     if args.command == "estimate":
         print(json.dumps(estimate(args.arm), indent=2, default=str))
     elif args.command == "devicecheck":
         print(json.dumps(device_check(args.arm, args.device, args.epochs), indent=2))
+    elif args.command == "devicerun":
+        print(device_run(args.arm, args.tag, args.epochs))
+    elif args.command == "devicecompare":
+        print(json.dumps(device_compare(args.arm, args.cpu_tag, args.device_tag), indent=2))
     elif args.command == "train":
         train(args.arm, args.max_epochs, args.eval_size)
     else:

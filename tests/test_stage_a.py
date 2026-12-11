@@ -109,6 +109,25 @@ def test_device_defaults_to_cpu_and_cpu_runs_are_reproducible(frame, monkeypatch
             assert torch.equal(v, other.state_dict[k])
 
 
+def test_device_trials_save_compare_and_match_on_cpu(frame, monkeypatch, tmp_path):
+    X, y = frame.drop(columns="y"), frame["y"]
+    split = {"train": (X.iloc[:400], y.iloc[:400]), "validation": (X.iloc[400:], y.iloc[400:])}
+    monkeypatch.setattr(stage_a, "stage_a_data", lambda macro_set: split)
+    monkeypatch.setattr(stage_a, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(stage_a, "DEVICE_CHECK_FILE", tmp_path / "device_check.json")
+    monkeypatch.setattr(stage_a, "_logger", lambda name: lambda msg: None)
+    monkeypatch.setattr(neural, "tabm_specs", lambda: [neural.NetSpec(
+        "tabm", {"n_blocks": 1, "d_block": 16}, max_epochs=2, patience=2)])
+    monkeypatch.setenv("PD_TORCH_DEVICE", "cpu")
+    for tag in ("ref", "other"):
+        assert stage_a.device_run("a3", tag, epochs=2).exists()
+    out = stage_a.device_compare("a3", "ref", "other")
+    assert out["same_initial_weights"] and out["same_batch_order"]
+    assert out["abs_auc_diff"] == 0 and out["pd_max_abs_diff"] == 0
+    assert out["equivalent"]
+    assert "a3_other_vs_ref" in (tmp_path / "device_check.json").read_text()
+
+
 def test_predict_proba_slices_match_index_batches(frame):
     X = frame.drop(columns="y")
     pre = neural.TabularPreprocessor.fit(X)
