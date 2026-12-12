@@ -607,6 +607,9 @@ batch:
 - **A6 senza plateau.** L'epoca migliore di A6 è la 22 su 25, senza early stopping e senza un
   plateau chiaro dell'AUC di validation. FT-Transformer potrebbe quindi essere **sottostimato**
   rispetto alla sua configurazione pre-registrata.
+- **A7 con early stopping.** A7 (FT-Transformer con macro statali) si è fermato per early
+  stopping all'epoca 17 su 25; l'epoca migliore è la 12. Per A7 il limite delle 25 epoche non
+  è stato vincolante.
 - **Tempo di A6 contaminato.** Il tempo di training di A6 (5,79 ore su CPU) include qualche
   minuto di contesa con prove diagnostiche nell'epoca 2, durata 1.009 s contro circa 828 s delle
   altre (addendum C.3). Il modello non cambia.
