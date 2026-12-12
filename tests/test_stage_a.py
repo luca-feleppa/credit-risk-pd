@@ -217,6 +217,23 @@ def test_macro_sets_never_include_addr_state():
         assert "addr_state" not in cols
 
 
+def test_timing_table_always_states_the_device():
+    grid_point = {"num_leaves": 15, "min_child_samples": 1000, "best_iteration": 9}
+    t = pd.DataFrame([
+        {"arm": "a2", "selected": grid_point},
+        {"arm": "a3", "torch_threads": 8, "selected": "tabm_x"},
+        {"arm": "a6", "device": "cpu (8 threads)", "predict_batch": 2048, "selected": "ftt"},
+        {"arm": "a5", "predict_batch": 1000},
+    ])
+    out = stage_a.timing_table(t).set_index("arm")
+    assert out["device"].str.startswith("cpu").all()
+    assert out.loc["a2", "device"].startswith("cpu (LightGBM")
+    assert out.loc["a2", "selected"] == "num_leaves=15, min_child_samples=1000, trees=9"
+    assert out.loc["a3", "predict_batch"] == config.NN_PREDICT_BATCH
+    assert out.loc["a6", "predict_batch"] == 2048 and out.loc["a5", "predict_batch"] == 1000
+    assert pd.isna(out.loc["a2", "predict_batch"])
+
+
 def test_stage_a_never_loads_the_test_set():
     tree = ast.parse(inspect.getsource(stage_a))
     for node in ast.walk(tree):

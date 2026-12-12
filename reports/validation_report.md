@@ -614,14 +614,95 @@ batch:
   minuto di contesa con prove diagnostiche nell'epoca 2, durata 1.009 s contro circa 828 s delle
   altre (addendum C.3). Il modello non cambia.
 
-### 8.3 TabPFN (A5): blocchi di predizione e campione
+### 8.3 TabPFN (A5): campione e blocchi di predizione
 
-- **Prova di tempo pre-registrata.** 1.000 prestiti di validation in 673 s, su CPU con 8
-  thread. Estrapolando ai due campioni da 50.000 servono 18,7 ore, sopra le 8, quindi si applica
-  il rimedio del §4.4: campioni da **20.000** prestiti, stima 7,5 ore.
-- **Controllo dei blocchi (addendum C).** Gli stessi 2.000 prestiti, predetti in blocchi da 1.000
-  e dentro un'unica chiamata da 10.000, danno PD **non identiche**: differenza massima 0,0037.
-  - A5 usa quindi blocchi da 1.000, come previsto dalla regola.
-  - La chiamata da 10.000 sarebbe stata circa 6 volte più veloce per prestito: 0,11 s contro
-    0,67 s.
-  - Le PD di TabPFN dipendono quindi, in piccola misura, dalla composizione della chiamata.
+**Campione.** La prova di tempo pre-registrata del §4.4 ha predetto 1.000 prestiti di validation
+in 673 s, su CPU con 8 thread. Estrapolando ai due campioni da 50.000 servono 18,7 ore, sopra le
+8, quindi si applica il rimedio: campioni da **20.000** prestiti, stima 7,5 ore.
+
+**Controllo dei blocchi** (regola dell'addendum C, dettagli dall'addendum E.2):
+
+- **Cosa si confronta.** Stesso modello di A5 (stesso contesto di 10.000 prestiti, seed 42).
+  I primi 2.000 prestiti del campione di train fuori dal contesto si predicono in **2 chiamate
+  da 1.000** e, in alternativa, dentro **un'unica chiamata da 10.000** insieme ad altri 8.000
+  prestiti. Le PD si confrontano bit per bit.
+- **Esito: PD non identiche.** Differisce il 99,9% dei prestiti, ma di poco:
+
+  | Misura sui 2.000 prestiti | Valore |
+  |---|---|
+  | Differenza assoluta massima | 0,0037 |
+  | Differenza assoluta media | 0,0004 |
+  | 99° percentile della differenza | 0,0020 |
+  | Correlazione delle PD | 0,99996 |
+  | AUC con blocchi da 1.000 / da 10.000 | 0,6812 / 0,6815 (ΔAUC −0,0003) |
+  | PD media con blocchi da 1.000 / da 10.000 | 0,1170 / 0,1172 |
+
+  Le PD di TabPFN dipendono quindi, in piccola misura, da quali prestiti stanno nella stessa
+  chiamata. La regola chiedeva l'identità bit per bit, quindi A5 usa blocchi da 1.000.
+- **Ripetizione.** Ripetuto il 2026-12-12 con le PD salvate, il controllo dà la stessa
+  differenza massima. Con blocchi da 1.000 le PD coincidono bit per bit con quelle di A5 già
+  salvate per gli stessi prestiti: A5 è riproducibile.
+- **Dove è documentato il blocco usato:**
+  - regola: addendum C, commit `ba690c6` del 2026-12-11 alle 18:52:59, prima di A5;
+  - esito del controllo: log `a5.log` alle 05:29:39 del 2026-12-12, poco prima dell'avvio di A5
+    alle 05:29:55;
+  - blocco effettivo: `predict_batch: 1000` in `timing.json`;
+  - questa sezione: commit `e7f3ebe` del 2026-12-12 alle 05:36:58, ampliata con l'addendum E
+    (commit `2243e36`).
+- **Costo della regola.** La chiamata da 10.000 sarebbe stata circa 6 volte più veloce per
+  prestito: 0,11 s contro 0,67 s.
+
+### 8.4 TabPFN contro LightGBM sullo stesso contesto (descrittivo, addendum E.1)
+
+Analisi non pre-registrata. Tutti e tre i modelli sono valutati sugli stessi 20.000 prestiti di
+validation (tasso osservato 14,25%):
+
+| Modello | Prestiti di training | Calibrazione | AUC | Gini | Brier |
+|---|---|---|---|---|---|
+| A5 TabPFN-3.5 (contesto) | 10.000 | Platt | 0,6740 | 0,3481 | 0,1164 |
+| LightGBM sullo stesso contesto (266 alberi) | 10.000 | Platt | 0,6623 | 0,3246 | 0,1172 |
+| A1 LightGBM completo (801 alberi) | 172.988 | isotonica | 0,6860 | 0,3719 | 0,1156 |
+
+- **Specifica del LightGBM sul contesto.** Iperparametri congelati della Parte 1, stessi 10.000
+  prestiti del contesto, numero di alberi con l'early stopping sulla validation come nella
+  Parte 1, calibrazione Platt sugli stessi 20.000 prestiti.
+- **A parità di dati** (10.000 prestiti), TabPFN discrimina meglio del LightGBM: Gini +0,024.
+- **Con tutto il train**, il LightGBM supera TabPFN: Gini +0,024 di A1 su A5. Lo svantaggio di
+  A5 rispetto ad A1 dipende quindi almeno in parte dal contesto limitato a 10.000 prestiti, che
+  il §4.4 aveva indicato come limite del confronto.
+- **Dati descrittivi:** la validation è servita a calibrazione ed early stopping, e non ci sono
+  intervalli di confidenza. Il confronto formale A5 − A1 è al milestone P2-4.
+
+### 8.5 Costo di inferenza
+
+Stessi 20.000 prestiti di validation, tutto su CPU:
+
+| Modello | Training | Inferenza su 20.000 prestiti | Per prestito | Dispositivo |
+|---|---|---|---|---|
+| A5 TabPFN-3.5 | 0,5 s (solo preprocessing del contesto) | **13.471 s (3,7 h)** | 674 ms | CPU, PyTorch 8 thread |
+| LightGBM sul contesto | 1,9 s | 0,08 s | 0,004 ms | CPU, LightGBM 16 thread |
+| A1 LightGBM completo | 9,8 s (solo la configurazione scelta) | 0,14 s | 0,007 ms | CPU, LightGBM 16 thread |
+
+- **Ordine di grandezza.** TabPFN impiega circa **100.000 volte** il tempo di inferenza del
+  LightGBM. Il calcolo del modello avviene tutto in predizione: ogni chiamata ricodifica il
+  contesto.
+- **Thread diversi.** TabPFN usa 8 thread (§A.5), LightGBM tutti i 16 thread logici come nella
+  Parte 1. Il confronto non è a parità di risorse, ma una differenza di cinque ordini di
+  grandezza non dipende dai thread.
+- **Uso operativo.** Con questo costo, su CPU TabPFN non è praticabile per valutare un
+  portafoglio di decine di migliaia di prestiti in tempi operativi.
+
+### 8.6 Tabelle dello stadio A (train e validation, test non usato)
+
+- [p2_stage_a_metrics.md](tables/p2_stage_a_metrics.md): AUC, Gini, KS e Brier di tutti i
+  bracci, più A1 sugli stessi prestiti di A5;
+- [p2_stage_a_calibration_validation.md](tables/p2_stage_a_calibration_validation.md):
+  calibrazione per decili sulla validation 2014;
+- [p2_timing.md](tables/p2_timing.md): tempi di training e inferenza, sempre con il dispositivo,
+  le epoche massime e il blocco di predizione;
+- [p2_a5_comparison_validation.md](tables/p2_a5_comparison_validation.md): A5, LightGBM sul
+  contesto e A1 sugli stessi 20.000 prestiti (§8.4–8.5).
+
+La validation 2014 è servita a tuning, early stopping e calibrazione: le sue metriche sono
+descrittive. I confronti formali, sul test 2015 già osservato e con IC bootstrap, sono al
+milestone P2-4.

@@ -669,6 +669,44 @@ def a1_on_a5_samples(a1: pd.DataFrame, a5: pd.DataFrame) -> pd.DataFrame:
     return keys.merge(a1, on=["split", "row"], how="left")
 
 
+def _device(row: pd.Series) -> str:
+    """Device of a timed arm: recorded for the networks run after addendum B, else by family."""
+    if isinstance(row.get("device"), str):
+        return row["device"]
+    family = ARMS[row["arm"]].family
+    if family == "lgbm":
+        return f"cpu (LightGBM, {os.cpu_count()} threads)"
+    threads = row.get("torch_threads")
+    threads = int(threads) if pd.notna(threads) else 8
+    return f"cpu ({threads} threads)" if family != "tabpfn" else "cpu (PyTorch, 8 threads)"
+
+
+def _selected(value: object) -> str:
+    """Readable selected configuration (LightGBM grid points are stored as dicts)."""
+    if isinstance(value, dict):
+        return (f"num_leaves={value.get('num_leaves')}, "
+                f"min_child_samples={value.get('min_child_samples')}, "
+                f"trees={value.get('best_iteration')}")
+    return "" if value is None or (isinstance(value, float) and np.isnan(value)) else str(value)
+
+
+def timing_table(t: pd.DataFrame) -> pd.DataFrame:
+    """Timing rows with the device always stated, epochs cap and prediction batch."""
+    t = t.copy()
+    t["device"] = t.apply(_device, axis=1)
+    if "selected" in t.columns:
+        t["selected"] = t["selected"].map(_selected)
+    nets = t["arm"].map(lambda a: ARMS[a].family in ("tabm", "ftt"))
+    if "predict_batch" not in t.columns:
+        t["predict_batch"] = np.nan
+    # networks trained before PD_PREDICT_BATCH existed used the config default
+    t.loc[nets & t["predict_batch"].isna(), "predict_batch"] = config.NN_PREDICT_BATCH
+    keep = [c for c in ("arm", "device", "train_seconds", "inference_seconds_train",
+                        "inference_seconds_validation", "n_train", "n_validation", "max_epochs",
+                        "predict_batch", "calibration", "selected") if c in t.columns]
+    return t[keep]
+
+
 def report() -> list[Path]:
     from pd_model.report import write_markdown_table
 
@@ -693,13 +731,10 @@ def report() -> list[Path]:
                              "tuning, early stopping and calibration."),
     ]
     if not t.empty:
-        keep = [c for c in ("arm", "train_seconds", "inference_seconds_train",
-                            "inference_seconds_validation", "n_train", "n_validation",
-                            "calibration", "selected", "device") if c in t.columns]
-        if "device" in keep:  # LightGBM and earlier network runs: CPU
-            t["device"] = t["device"].fillna("cpu")
-        out.append(write_markdown_table(t[keep], config.TABLES_DIR / "p2_timing.md",
-                                        "Stage A: training and inference times (seconds)"))
+        t = timing_table(t)
+        out.append(write_markdown_table(t, config.TABLES_DIR / "p2_timing.md",
+                                        "Stage A: training and inference times (seconds), "
+                                        "with the device; CPU and GPU times are never compared"))
     if calib:
         out.append(write_markdown_table(pd.concat(calib, ignore_index=True),
                                         config.TABLES_DIR / "p2_stage_a_calibration_validation.md",
