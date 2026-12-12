@@ -853,3 +853,59 @@ Nel controllo queste fonti agiscono insieme e non si possono separare.
   limite.
 - **A7.** L'epoca migliore si conoscerà a fine training e si riporterà nel rapporto con lo stesso
   criterio.
+
+---
+
+## Addendum E — 2026-12-12, analisi descrittive aggiuntive su A5, prima di eseguirle
+
+Si aggiunge agli addendum A–D senza modificarli. **Nessuna di queste analisi è pre-registrata.**
+Sono descrittive, non entrano nei criteri di successo né nella correzione di Bonferroni, e non
+cambiano A5. Si eseguono dopo il training di A5, i cui risultati di validation sono già noti.
+
+### E.1 LightGBM addestrato sul contesto di TabPFN
+
+**Scopo.** Separare l'effetto del modello da quello della dimensione del campione. A5 vede 10.000
+prestiti, A1 ne vede 172.988.
+
+**Specifica:**
+- LightGBM con gli iperparametri congelati della Parte 1: `num_leaves` 15,
+  `min_child_samples` 1.000, gli altri come in `gbm.DEFAULT_PARAMS`;
+- stesse feature e stessi vincoli di monotonia;
+- addestrato sugli **stessi 10.000 prestiti del contesto di A5**: campione stratificato per
+  target, seed 42, `foundation.context_and_train_eval`;
+- numero di alberi fissato con l'early stopping sull'AUC della validation 2014, come nella Parte
+  1, dove gli 801 alberi di A1 erano stati scelti così. Il numero di alberi non era un
+  iperparametro congelato;
+- calibrazione Platt stimata sugli **stessi 20.000 prestiti di validation** di A5, come per A5.
+
+**Quadro a tre sugli stessi 20.000 prestiti** (comando `a5compare`):
+- A5;
+- LightGBM sul contesto;
+- A1 completo, con la sua calibrazione congelata (isotonica).
+
+Per ciascun modello si riportano AUC, Gini, Brier, PD media e tasso osservato.
+
+### E.2 Documentazione del controllo dei blocchi di A5
+
+Il controllo dell'addendum C ha conservato solo l'esito e la differenza massima. Per descrivere la
+differenza si ripete con le PD salvate: stesso modello, stessi 2.000 prestiti del campione di
+train fuori dal contesto, blocchi da 1.000 contro un'unica chiamata da 10.000.
+
+**Si riportano:**
+- differenza massima e media;
+- correlazione;
+- ΔAUC sui 2.000 prestiti.
+
+**Si verifica anche** che i blocchi da 1.000 riproducano bit per bit le PD di A5 già salvate per
+gli stessi prestiti.
+
+**La decisione non cambia:** A5 resta con blocchi da 1.000.
+
+### E.3 Costo di inferenza
+
+I tempi di inferenza di A5, del LightGBM sul contesto e di A1 sugli stessi 20.000 prestiti si
+riportano con il dispositivo. Tutti girano su CPU ma con thread diversi:
+- PyTorch per TabPFN: 8 thread, come fissato al §A.5;
+- LightGBM: tutti i thread logici, come nella Parte 1 (`n_jobs=-1`).
+
+Il confronto è quindi indicativo, non a parità di risorse.

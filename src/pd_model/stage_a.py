@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -502,7 +503,7 @@ def train_tabpfn(log, eval_size: int) -> None:
 
 
 def tabpfn_batch_check(rows: int = config.TABPFN_BATCH_CHECK_ROWS,
-                       large: int = config.TABPFN_PREDICT_BATCH_LARGE) -> dict:
+                       large: int = config.TABPFN_PREDICT_BATCH_LARGE, key: str = "a5") -> dict:
     """Addendum C: are TabPFN PDs bit-for-bit the same with calls of ``large`` rows?
 
     Same fitted model as A5 (same context, same seed). The first ``rows`` loans of
@@ -526,11 +527,74 @@ def tabpfn_batch_check(rows: int = config.TABPFN_BATCH_CHECK_ROWS,
            "seconds_large_batch_call": sec_big,
            "identical": bool(np.array_equal(small, big[:rows])),
            "max_abs_diff": float(np.max(np.abs(small - big[:rows])))}
+    np.savez(OUT_DIR / f"tabpfn_batch_check_{key}.npz", rows=train_eval[:rows],
+             y=yt.iloc[train_eval[:rows]].to_numpy(), default_batch=small, large_batch=big[:rows])
     log(f"a5 batch check: identical {out['identical']} (max |diff| {out['max_abs_diff']:.3g}); "
         f"{rows} loans in calls of {config.TABPFN_PREDICT_BATCH}: {sec_small:.0f} s, "
         f"{large} loans in one call: {sec_big:.0f} s")
-    _update_json(OUT_DIR / "tabpfn_batch_check.json", "a5", out)
+    _update_json(OUT_DIR / "tabpfn_batch_check.json", key, out)
     return out
+
+
+def a5_lgbm_comparison() -> pd.DataFrame:
+    """Addendum E (descriptive, not pre-registered): A5, LightGBM on the context, A1.
+
+    LightGBM with the frozen Part 1 hyperparameters, trained on the same 10,000
+    context loans as TabPFN (number of trees by early stopping on validation
+    2014, as in Part 1), Platt calibration on the same validation sample as A5.
+    A1 is the frozen Part 1 model with its own calibration. Same validation loans
+    for all three; inference times measured here on CPU, A5's from its run.
+    """
+    from pd_model import foundation
+    from pd_model.calibration import Calibrator
+    from pd_model.gbm import fit_gbm
+    from pd_model.report import write_markdown_table
+
+    frozen = joblib.load(config.MODELS_DIR / "gbm.joblib")
+    data = stage_a_data("none")
+    (xt, yt), (xv, yv) = data["train"], data["validation"]
+    context, _ = foundation.context_and_train_eval(yt)
+    a5 = load_predictions("a5")
+    a5v = a5[a5["split"] == "validation"]
+    rows = a5v["row"].to_numpy()
+    n_eval = json.loads(TIMING_FILE.read_text())["a5"]["n_validation"]
+    assert np.array_equal(rows, foundation.evaluation_sample(len(xv), n_eval))
+    xs, ys = xv.iloc[rows], yv.iloc[rows].to_numpy()
+    point = {k: frozen.params[k] for k in ("num_leaves", "min_child_samples")}
+    t0 = time.perf_counter()
+    m10 = fit_gbm(xt.iloc[context], yt.iloc[context], xv, yv, point)
+    train10 = time.perf_counter() - t0
+    raw10, inf10 = _timed(lambda: m10.predict_raw(xs))
+    p10 = Calibrator(method="sigmoid").fit(raw10, ys).transform(raw10)
+    raw1, inf1 = _timed(lambda: frozen.predict_raw(xs))
+    p1 = frozen.calibrator.transform(raw1)
+    timing = json.loads(TIMING_FILE.read_text())
+    lgbm_cpu = f"cpu (LightGBM, {os.cpu_count()} threads)"
+    specs = [
+        ("A5 TabPFN-3.5", config.TABPFN_CONTEXT, "sigmoid", a5v["pd"].to_numpy(),
+         timing["a5"]["train_seconds"], timing["a5"]["inference_seconds_validation"],
+         "cpu (PyTorch, 8 threads)", "context only, no training"),
+        ("LightGBM on the A5 context", config.TABPFN_CONTEXT, "sigmoid", p10, train10, inf10,
+         lgbm_cpu, f"{m10.model.best_iteration_} trees (early stopping)"),
+        ("A1 LightGBM, full train", len(xt), frozen.calibrator.method, p1,
+         timing["a1"]["train_seconds"], inf1, lgbm_cpu,
+         f"{frozen.model.best_iteration_} trees (frozen Part 1)"),
+    ]
+    out = []
+    for name, n_train, cal, p, tr_s, inf_s, device, note in specs:
+        m = summary_metrics(ys, p)
+        out.append({"model": name, "n_train": n_train, "calibration": cal,
+                    "n_validation": len(ys), "auc": m["auc"], "gini": m["gini"],
+                    "brier": m["brier"], "mean_pd": m["mean_pd"],
+                    "default_rate": m["default_rate"], "train_seconds": tr_s,
+                    "inference_seconds": inf_s, "inference_ms_per_loan": 1000 * inf_s / len(ys),
+                    "device": device, "note": note})
+    table = pd.DataFrame(out)
+    table.to_csv(OUT_DIR / "a5_comparison_validation.csv", index=False)
+    write_markdown_table(table, config.TABLES_DIR / "p2_a5_comparison_validation.md",
+                         "A5 vs LightGBM on the same context vs A1, same validation loans "
+                         "(descriptive, addendum E)")
+    return table
 
 
 def time_a1(log) -> None:
@@ -664,7 +728,9 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("arm", choices=["a3", "a4", "a6", "a7"])
     c.add_argument("cpu_tag")
     c.add_argument("device_tag")
-    sub.add_parser("tabpfnbatchcheck", help="addendum C: TabPFN PDs equal with large calls?")
+    b = sub.add_parser("tabpfnbatchcheck", help="addendum C: TabPFN PDs equal with large calls?")
+    b.add_argument("--key", default="a5", help="key in tabpfn_batch_check.json")
+    sub.add_parser("a5compare", help="addendum E: A5 vs LightGBM on the context vs A1")
     sub.add_parser("report")
     args = parser.parse_args(argv)
     if args.command == "estimate":
@@ -676,9 +742,11 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "devicecompare":
         print(json.dumps(device_compare(args.arm, args.cpu_tag, args.device_tag), indent=2))
     elif args.command == "tabpfnbatchcheck":
-        out = tabpfn_batch_check()
+        out = tabpfn_batch_check(key=args.key)
         print(json.dumps(out, indent=2))
         sys.exit(0 if out["identical"] else 3)
+    elif args.command == "a5compare":
+        print(a5_lgbm_comparison().to_string(index=False))
     elif args.command == "train":
         train(args.arm, args.max_epochs, args.eval_size)
     else:
