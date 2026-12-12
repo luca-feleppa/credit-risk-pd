@@ -87,3 +87,13 @@ def test_stage_b_2015_fits_on_the_window_and_predicts_the_test_year():
     assert s.loc["B0", "mean_pd"] == pytest.approx(test["pd_base"].mean())
     assert (out["coefficients"]["loans"] == len(window)).all()
     assert out["coefficients"]["months"].iloc[0] == 60
+
+
+def test_comparison_figure_is_written(tmp_path):
+    comps = pd.DataFrame([
+        {"comparison": c.label, "kind": c.kind, "n": 20_000 if c.model == "a5" else 283_026,
+         "difference": d, "ci_low": d - 0.003, "ci_high": d + 0.003}
+        for c, d in zip(final_p2.COMPARISONS, [0.007, 0.001, -0.02, 0.0, 0.001, -0.009,
+                                               0.002, 0.002], strict=True)])
+    path = final_p2.plot_comparisons(comps, tmp_path / "fig.png")
+    assert path.exists() and path.stat().st_size > 0

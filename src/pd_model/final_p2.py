@@ -9,6 +9,7 @@ Steps::
     python -m pd_model.final_p2 freeze    # SHA-256 of every artifact, before the test
     python -m pd_model.final_p2 predict   # the only step that reads the test: once
     python -m pd_model.final_p2 metrics   # metrics and tables from the saved predictions
+    python -m pd_model.final_p2 figure    # figure of the comparisons from results.json
 
 ``predict`` refuses to start if the artifacts differ from the freeze file or if
 the test was already predicted (marker file). Predictions are saved per arm as
@@ -413,6 +414,68 @@ def metrics(preds: dict[str, pd.DataFrame] | None = None, label: str = NOTE,
     return out
 
 
+# --------------------------------------------------------------------------
+# Figure (from the saved results, the test is not read)
+# --------------------------------------------------------------------------
+FIGURE_FILE: Path = config.FIGURES_DIR / "p2_test_comparisons.png"
+PRIMARY_COLOR: str = "#2b6cb0"
+OTHER_COLOR: str = "#7f7f7f"
+
+
+def plot_comparisons(comps: pd.DataFrame, path: Path = FIGURE_FILE) -> Path:
+    """Gini differences with their CIs: primary at 98.75%, the others at 95%."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from pd_model.report import save_figure
+
+    rows = comps.iloc[::-1].reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    ax.axvspan(-PRACTICAL_GINI, PRACTICAL_GINI, color="#eeeeee", linewidth=0, zorder=0)
+    ax.axvline(0, color="#1a1a1a", linewidth=1, zorder=1)
+    for i, r in rows.iterrows():
+        primary = r["kind"] == "primary"
+        color = PRIMARY_COLOR if primary else OTHER_COLOR
+        ax.plot([r["ci_low"], r["ci_high"]], [i, i], color=color, linewidth=2, zorder=2)
+        ax.plot(r["difference"], i, "o", color=color, markersize=8, zorder=3,
+                markerfacecolor=color if primary else "white")
+        d = r["difference"]
+        ax.text(d, i + 0.28, f"{d:+.5f}" if abs(d) < 0.0005 else f"{d:+.4f}", ha="center",
+                fontsize=8)
+    n_other = int((rows["kind"] != "primary").sum())
+    ax.axhline(n_other - 0.5, color="#bbbbbb", linewidth=0.8, linestyle="--")
+    names = {"a1": "LightGBM", "a2": "LightGBM+macro", "a2s": "LightGBM+macro dev.",
+             "a3": "TabM", "a4": "TabM+macro", "a5": "TabPFN", "a6": "FT-Transf.",
+             "a7": "FT-Transf.+macro"}
+    labels = []
+    for c, n in zip(rows["comparison"], rows["n"], strict=True):
+        a, b = c.split(" (")[0].split(" - ")
+        label = f"{a} − {b}: {names[a.lower()]} vs {names[b.lower()]}"
+        labels.append(label + (f" (n={n:,})" if n < 100_000 else ""))
+    ax.set_yticks(range(len(rows)), labels)
+    ax.set_ylim(-0.5, len(rows) - 0.3)
+    ax.set_xlim(-0.045, 0.02)
+    ax.set_xlabel("Gini difference on test 2015 (paired bootstrap, 1,000 resamples)")
+    ax.plot([], [], "o-", color=PRIMARY_COLOR, label="primary, 98.75% CI (Bonferroni for 4)")
+    ax.plot([], [], "o-", color=OTHER_COLOR, markerfacecolor="white",
+            label="secondary / informative, 95% CI")
+    ax.fill_between([], [], color="#eeeeee", label="|difference| < 0.01: limited relevance")
+    ax.legend(loc="upper left", fontsize=8, frameon=False)
+    ax.set_title("Only TabM beats the Part 1 LightGBM (+0.007 Gini); TabPFN on CPU is 0.025 "
+                 "worse\nTest 2015 already observed in Part 1 (A1 only); TabPFN on a fixed "
+                 "sample of 20,000 loans", fontsize=9.5, loc="right")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="x", alpha=0.3)
+    return save_figure(fig, path)
+
+
+def figure(results_file: Path = FINAL_DIR / "results.json", path: Path = FIGURE_FILE) -> Path:
+    comps = pd.DataFrame(json.loads(results_file.read_text(encoding="utf-8"))["comparisons"])
+    return plot_comparisons(comps, path)
+
+
 def dry_run(tables_dir: Path) -> dict:
     """The whole metrics path on the validation predictions, before touching the test."""
     tables_dir.mkdir(parents=True, exist_ok=True)
@@ -422,7 +485,7 @@ def dry_run(tables_dir: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=["freeze", "predict", "metrics", "dryrun"])
+    parser.add_argument("step", choices=["freeze", "predict", "metrics", "dryrun", "figure"])
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dryrun-dir", type=Path, default=FINAL_DIR / "dryrun")
     args = parser.parse_args(argv)
@@ -436,6 +499,8 @@ def main(argv: list[str] | None = None) -> None:
             with (OUT_DIR / "logs" / "final_p2.log").open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
         predict_test(resume=args.resume, log=log)
+    elif args.step == "figure":
+        print(figure())
     else:
         out = metrics() if args.step == "metrics" else dry_run(args.dryrun_dir)
         with pd.option_context("display.width", 250, "display.max_columns", 30):

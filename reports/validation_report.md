@@ -19,6 +19,28 @@
 > significantly worse than `sub_grade` (−0.017), a negative result. All models under-predict the
 > 2015 default rate (LightGBM 13.7% vs 14.9% observed); the calibration was not corrected after
 > seeing the test.
+>
+> **Part 2** (sections 8–10) follows a second pre-registration (`PREREGISTRATION_v2.md`, tag
+> `prereg-v2-freeze`), frozen before any macro data were downloaded or models trained. The
+> 2015 test had already been observed in Part 1, and every result on it is labelled so.
+> - **Stage A (discrimination):** paired bootstrap, Bonferroni-adjusted 98.75% CIs for the four
+>   primary comparisons.
+>   - TabM beats the Part 1 LightGBM by +0.0071 Gini (CI +0.0047 to +0.0096). The criterion is
+>     met, but the gain is below the 0.01 relevance threshold and had the opposite sign on the
+>     2014 validation.
+>   - FT-Transformer (+0.0014) and real-time state macro data (+0.00004) are not significant.
+>   - TabPFN-3.5, run on CPU with a 10,000-loan context, is significantly worse (−0.0245).
+> - **Stage B (level):** a logistic offset model with national real-time macro data (expected
+>   unemployment, BAA spread, payroll growth). In the 2011–2014 backtest it is worse than no
+>   adjustment and than a constant adjustment, a negative result, and the payroll coefficient
+>   has the wrong sign. On 2015 it gets closer to the observed rate, but through that same
+>   coefficient, so this is not evidence for the macro data.
+
+| Parte 2 | Valore |
+|---|---|
+| Pre-registrazione | [PREREGISTRATION_v2.md](../PREREGISTRATION_v2.md), tag `prereg-v2-freeze` (`feaf758`), addendum A–G |
+| Congelamento prima del test | `reports/prereg_v2_freeze.json`, commit `0ca2bd6` |
+| Valutazione sul test 2015 (già osservato) | commit `ef40695`, §10 |
 
 ---
 
@@ -569,10 +591,16 @@ Non è adatto, così com'è, a fornire **livelli di PD** per il 2015 e oltre.
 - **LGD ed EAD**, per passare dalla PD alla perdita attesa e valutare il valore economico dello
   score con una curva di profitto invece del solo Gini.
 
-## 8. Parte 2 (in corso): note sullo stadio A
+## 8. Parte 2: sviluppo dello stadio A (train e validation)
 
-Sezione provvisoria. Si completa al milestone P2-5 con i risultati dello stadio A e dello stadio
-B. Riferimenti: [PREREGISTRATION_v2.md](../PREREGISTRATION_v2.md), addendum B, C e D.
+La Parte 2 si articola in tre sezioni:
+- questa sezione: sviluppo dello stadio A su train e validation;
+- §9: stadio B, con il backtest 2011–2014;
+- §10: valutazione unica sul test 2015, già osservato nella Parte 1.
+
+Pre-registrazione: [PREREGISTRATION_v2.md](../PREREGISTRATION_v2.md), con il testo congelato
+(tag `prereg-v2-freeze`) e gli addendum A–G. Questa sezione usa in particolare gli addendum B, C,
+D ed E.
 
 ### 8.1 Dispositivo di calcolo: controllo CPU/GPU
 
@@ -671,7 +699,7 @@ validation (tasso osservato 14,25%):
   A5 rispetto ad A1 dipende quindi almeno in parte dal contesto limitato a 10.000 prestiti, che
   il §4.4 aveva indicato come limite del confronto.
 - **Dati descrittivi:** la validation è servita a calibrazione ed early stopping, e non ci sono
-  intervalli di confidenza. Il confronto formale A5 − A1 è al milestone P2-4.
+  intervalli di confidenza. Il confronto formale A5 − A1 sul test è al §10.2.
 
 ### 8.5 Costo di inferenza
 
@@ -705,7 +733,7 @@ Stessi 20.000 prestiti di validation, tutto su CPU:
 
 La validation 2014 è servita a tuning, early stopping e calibrazione: le sue metriche sono
 descrittive. I confronti formali, sul test 2015 già osservato e con IC bootstrap, sono al
-milestone P2-4.
+§10.
 
 ## 9. Parte 2: stadio B, livello della PD (backtest 2011–2014)
 
@@ -715,7 +743,7 @@ sbaglia il livello del default più della PD di base senza aggiustamenti (B0) e 
 dell'aggiustamento costante (B1).
 
 Dati: solo train e validation (prestiti emessi 2007–2014). **Il test 2015 non è usato in questa
-sezione**; l'applicazione secondaria al 2015 è al milestone P2-4. Implementazione fissata
+sezione**; l'applicazione secondaria al 2015 è al §10.5. Implementazione fissata
 nell'addendum F (commit `e13bb8f`), prima di stimare; codice e tabelle nel commit `86cf366`.
 
 ### 9.1 Disegno
@@ -839,7 +867,7 @@ con i dati, che questo disegno non permette di verificare.
   non c'è evidenza che possano spiegare la sottostima del 2015 osservata nella Parte 1
   (14,89% osservato contro il 13,7% del LightGBM calibrato). Anche B0 sottostima il 2014 di
   circa 0,7 pp (13,05% contro 13,73%). La verifica sul 2015, risultato secondario e test già
-  osservato, è al milestone P2-4.
+  osservato, è al §10.5.
 
 ## 10. Parte 2: valutazione sul test 2015 (test già osservato)
 
@@ -875,10 +903,24 @@ differenza è > 0 e l'estremo inferiore dell'IC è > 0.
 | A5 − A1 (TabPFN, stessi prestiti) | D1 | 20.000 | 0,3552 / 0,3798 | **−0,0245** | [−0,0387; −0,0101] | −0,0246 | −0,0239 | non superato: A5 **significativamente peggiore** |
 | A2 − A1 (macro statali) | D2 | 283.026 | 0,3754 / 0,3754 | +0,00004 | [−0,0010; +0,0010] | −0,0003 | −0,0014 | non superato |
 
-- **A3 − A1.** È l'unico confronto primario che supera il criterio, ma con due segnalazioni
-  pre-registrate: la differenza è sotto 0,01 di Gini («statisticamente significativa ma di
-  rilevanza pratica limitata») e sulla validation 2014 il segno era opposto (−0,0013), quindi il
-  miglioramento è **non robusto** (G.3).
+- **A3 − A1: il criterio di successo pre-registrato è superato.** TabM discrimina meglio del
+  LightGBM della Parte 1 sul test: +0,0071 di Gini, con l'estremo inferiore dell'IC al 98,75%
+  sopra zero (+0,0047). È l'unico confronto primario che lo supera. Le cautele:
+  - **guadagno sotto 0,01 di Gini:** «statisticamente significativa ma di rilevanza pratica
+    limitata», secondo la regola pre-registrata;
+  - **segno opposto sulla validation 2014** (−0,0013): il miglioramento è **non robusto** (G.3);
+  - **costo:** il training di A3 ha richiesto 4,8 ore su CPU (17.165 s, griglia di 4
+    configurazioni), contro circa 10 s per A1 (9,8 s, solo la configurazione scelta; l'intera
+    griglia della Parte 1, rifatta per A2, richiede 50 s).
+- **A3 − A1: cosa era già osservato.** Il test 2015 era già stato osservato **solo per A1**,
+  nella Parte 1. TabM è stato specificato, addestrato e congelato prima di vedere il test, e le
+  sue PD sul 2015 sono state calcolate una sola volta. La riserva del «test già osservato»
+  riguarda la scelta del disegno della Parte 2, fatta conoscendo il tasso e la sottostima del
+  2015, non le predizioni di TabM.
+- **A3 − A1: una possibile spiegazione (ipotesi, non conclusione).** TabM sembra meno
+  sovradattato del LightGBM: Gini sul train 0,439 contro 0,461, con Gini di validation quasi
+  uguali (0,3700 contro 0,3713). Un modello che aderisce meno al train potrebbe perdere meno su
+  un anno con drift come il 2015. Questo disegno non permette di verificarlo.
 - **A6 − A1.** Nessuna differenza significativa. Resta il limite del §8.2: FT-Transformer è
   stato addestrato con 25 epoche invece di 50 e A6 non ha raggiunto un plateau.
 - **A2 − A1.** Le macro statali non cambiano la discriminazione del LightGBM: differenza
@@ -911,12 +953,13 @@ differenza è > 0 e l'estremo inferiore dell'IC è > 0.
   (−0,0239).
 - **Costo.** 13.650 s (3,8 ore) su CPU per 20.000 prestiti del test, contro 1,5 s di A1 per
   283.026 prestiti (§10.6).
-- **Nota dell'autore sulla classificazione di A5.** Prima del congelamento si era discusso di
-  trattare TabPFN come braccio esplorativo, vista la configurazione ridotta su CPU. Questa
-  decisione non è stata trascritta nel testo congelato, che al §4.7 elenca A5 − A1 tra i
-  quattro confronti primari, né compare nei commit del repository. Prima di calcolare le
-  metriche si è scelto di **seguire il testo congelato**: A5 − A1 resta primario e la
-  correzione di Bonferroni resta per 4 confronti. **Nessuna deviazione.**
+- **Nota dell'autore sulla classificazione di A5.** «Prima del congelamento avevo deciso di
+  trattare TabPFN come analisi esplorativa, dato il contesto limitato a 10.000 prestiti. La
+  decisione è stata presa in una discussione non registrata nel repository e non è stata
+  trascritta nel testo congelato. Mi sono accorto della discrepanza prima di calcolare le
+  metriche sul test e ho scelto di seguire il testo congelato.» Il §4.7 elenca A5 − A1 tra i
+  quattro confronti primari: A5 − A1 resta primario e la correzione di Bonferroni resta per 4
+  confronti. **Nessuna deviazione.**
 
 ### 10.3 Confronti secondari e informativi (IC al 95%)
 
