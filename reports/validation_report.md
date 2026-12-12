@@ -613,3 +613,15 @@ batch:
 - **Tempo di A6 contaminato.** Il tempo di training di A6 (5,79 ore su CPU) include qualche
   minuto di contesa con prove diagnostiche nell'epoca 2, durata 1.009 s contro circa 828 s delle
   altre (addendum C.3). Il modello non cambia.
+
+### 8.3 TabPFN (A5): blocchi di predizione e campione
+
+- **Prova di tempo pre-registrata.** 1.000 prestiti di validation in 673 s, su CPU con 8
+  thread. Estrapolando ai due campioni da 50.000 servono 18,7 ore, sopra le 8, quindi si applica
+  il rimedio del §4.4: campioni da **20.000** prestiti, stima 7,5 ore.
+- **Controllo dei blocchi (addendum C).** Gli stessi 2.000 prestiti, predetti in blocchi da 1.000
+  e dentro un'unica chiamata da 10.000, danno PD **non identiche**: differenza massima 0,0037.
+  - A5 usa quindi blocchi da 1.000, come previsto dalla regola.
+  - La chiamata da 10.000 sarebbe stata circa 6 volte più veloce per prestito: 0,11 s contro
+    0,67 s.
+  - Le PD di TabPFN dipendono quindi, in piccola misura, dalla composizione della chiamata.
