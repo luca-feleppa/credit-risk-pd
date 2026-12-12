@@ -706,3 +706,137 @@ Stessi 20.000 prestiti di validation, tutto su CPU:
 La validation 2014 è servita a tuning, early stopping e calibrazione: le sue metriche sono
 descrittive. I confronti formali, sul test 2015 già osservato e con IC bootstrap, sono al
 milestone P2-4.
+
+## 9. Parte 2: stadio B, livello della PD (backtest 2011–2014)
+
+**Esito: negativo.** Il criterio di successo pre-registrato (§5.4 di `PREREGISTRATION_v2.md`)
+non è superato su **nessuna** delle due condizioni. Il modello con le macro nazionali (B2)
+sbaglia il livello del default più della PD di base senza aggiustamenti (B0) e più
+dell'aggiustamento costante (B1).
+
+Dati: solo train e validation (prestiti emessi 2007–2014). **Il test 2015 non è usato in questa
+sezione**; l'applicazione secondaria al 2015 è al milestone P2-4. Implementazione fissata
+nell'addendum F (commit `e13bb8f`), prima di stimare; codice e tabelle nel commit `86cf366`.
+
+### 9.1 Disegno
+
+- **Modello** (§5.1): `logit(PD_adj) = logit(PD_base) + a + b'·macro_t`, regressione logistica
+  con offset sui singoli prestiti, errori standard clusterizzati per mese di emissione.
+- **PD di base fuori campione** (§5.2): per ogni anno *s* = 2010…2014 un LightGBM con gli
+  iperparametri congelati della Parte 1 (801 alberi fissi, seed 42, stessi vincoli), stimato sui
+  soli vintage < *s*; la PD di base è la sua PD grezza, non calibrata, sull'anno *s*.
+  - **Verifica:** il modello per *s* = 2014 riproduce esattamente la PD grezza del LightGBM
+    della Parte 1 sui 162.570 prestiti del 2014 (differenza massima 0).
+- **Macro** (§3.4), real-time: `spf_unemp_chg` (segno atteso +), `baa_spread` (+),
+  `payems_yoy` (−). Sempre tutte e tre, senza selezione.
+- **Backtest a finestra crescente** (§5.3): per *t* = 2011…2014 stima sugli anni 2010…*t*−1,
+  previsione sull'anno *t*. Modelli: B0 PD di base, B1 solo costante, B2 costante + macro.
+
+**Perché il backtest parte dal 2010.** Il testo congelato fissa l'inizio senza motivarlo in una
+frase dedicata: «Per ogni anno *s* = 2010, …, 2014 si ristima un LightGBM … sui soli vintage <
+*s*» (§5.2) e «stima su tutti i prestiti emessi negli anni 2010, …, *t*−1» (§5.3). La scelta è
+coerente con due elementi scritti prima di stimare, ma il collegamento è una lettura, non una
+citazione:
+- **vintage piccoli** (§2): «il 2007 ha 251 prestiti, il 2008 1.562 e il 2009 4.716». La PD di
+  base di un anno richiede un modello stimato sui vintage precedenti: il 2010 è il primo anno con
+  un modello di base stimato su un campione non trascurabile (6.529 prestiti del 2007–2009);
+- **il 2011 è il primo anno prevedibile**: con PD di base dal 2010, la prima finestra di stima
+  è il solo 2010, che il §5.3 segnala come fragile («La stima del 2011 si basa sui soli 12 mesi
+  del 2010»).
+
+Ne segue che la grande variazione macro del 2008–2009 resta fuori dal backtest (addendum A.1).
+
+### 9.2 Tasso osservato e previsto per anno
+
+| Anno | Prestiti | Osservato | B0 nessun aggiustamento | B1 costante | B2 macro |
+|---|---|---|---|---|---|
+| 2011 | 14.101 | 10,63% | 10,65% | 8,09% | 7,31% |
+| 2012 | 43.470 | 13,58% | 12,72% | 11,44% | 15,42% |
+| 2013 | 100.422 | 12,33% | 12,88% | 13,05% | 14,05% |
+| 2014 | 162.570 | 13,73% | 13,05% | 12,77% | 11,40% |
+
+La previsione del 2011 si basa sui soli 12 mesi del 2010 ed è fragile.
+
+### 9.3 Errori, Brier e bootstrap
+
+| Metrica (prestiti 2011–2014) | B0 | B1 | B2 |
+|---|---|---|---|
+| **Errore assoluto per anno, pesato per prestiti** (principale) | **0,63 pp** | 1,11 pp | 2,11 pp |
+| Errore assoluto per anno, media semplice | 0,53 pp | 1,59 pp | 2,30 pp |
+| Errore assoluto per mese, pesato per prestiti | 0,70 pp | 1,11 pp | 2,11 pp |
+| Brier | 0,10921 | 0,10928 | 0,10982 |
+| Log-loss | 0,3672 | 0,3678 | 0,3694 |
+
+Per B1 e B2 l'errore per mese coincide con quello per anno: in ogni anno tutti i 12 mesi hanno
+errore dello stesso segno, cioè l'aggiustamento sposta il livello dell'intero anno nella stessa
+direzione.
+
+**Bootstrap a blocchi per mese** (48 mesi 2011–2014, 1.000 ricampionamenti, seed 42, IC 95%
+percentile; previsioni del backtest, modelli non ristimati):
+
+| | Valore |
+|---|---|
+| Differenza di Brier B2 − B1 | **+0,00054** |
+| IC al 95% | **[+0,00043; +0,00066]** |
+
+**Criterio di successo (§5.4):**
+
+| Condizione | Esito |
+|---|---|
+| 1. B2 ha l'errore principale più basso di B0 e di B1 | **non superata**: 2,11 pp contro 0,63 (B0) e 1,11 (B1) |
+| 2. IC al 95% della differenza di Brier B2 − B1 tutto sotto zero | **non superata**: intervallo tutto sopra zero, B2 è significativamente peggiore |
+
+**Calibrazione per decili** ([p2_stage_b_calibration.md](tables/p2_stage_b_calibration.md)):
+la PD di base grezza è troppo ripida, sottostima i primi otto decili (fino a −1,1 pp) e
+sovrastima l'ultimo (+3,3 pp). B1 e B2 spostano il livello ma non correggono la pendenza.
+
+### 9.4 Coefficienti per finestra di stima
+
+Coefficienti di B2, errori standard clusterizzati per mese tra parentesi; in grassetto i segni
+opposti all'atteso con p < 0,05.
+
+| Variabile | Segno atteso | 2010 (12 mesi) | 2010–11 (24) | 2010–12 (36) | 2010–13 (48) |
+|---|---|---|---|---|---|
+| costante | | −0,637 (0,849) | +1,050 (0,461) | +0,229 (0,541) | −0,828 (0,171) |
+| `spf_unemp_chg` | + | −0,277 (0,586) | +1,213 (0,454) | +0,556 (0,258) | +0,086 (0,160) |
+| `baa_spread` | + | +0,029 (0,209) | −0,167 (0,128) | −0,017 (0,149) | +0,264 (0,048) |
+| `payems_yoy` | − | −0,053 (0,058) | **+0,127 (0,027)** | **+0,085 (0,024)** | **+0,054 (0,012)** |
+| B1: costante | | −0,321 (0,037) | −0,128 (0,043) | +0,016 (0,025) | −0,026 (0,014) |
+
+- `spf_unemp_chg`: segno atteso in 3 finestre su 4, significativo nelle finestre 2010–11 e
+  2010–12, non nella più ampia.
+- `baa_spread`: segno instabile; positivo e significativo solo nella finestra 2010–13.
+- `payems_yoy`: **segno opposto all'atteso**, significativo, in tutte le finestre dal 2010–11.
+  Riportato e non rimosso, come previsto dal §5.4.
+- Tutte le tabelle: [p2_stage_b_by_year.md](tables/p2_stage_b_by_year.md),
+  [p2_stage_b_metrics.md](tables/p2_stage_b_metrics.md),
+  [p2_stage_b_coefficients.md](tables/p2_stage_b_coefficients.md),
+  [p2_stage_b_by_month.md](tables/p2_stage_b_by_month.md).
+
+### 9.5 Lettura dei risultati (ipotesi, non conclusioni)
+
+Il backtest misura cosa succede, non perché. Le letture che seguono sono ipotesi compatibili
+con i dati, che questo disegno non permette di verificare.
+
+- **B0 è il migliore.** Un modello ristimato ogni anno sui vintage precedenti segue già il
+  livello del default: l'errore medio di B0 è di 0,6 pp. Gli aggiustamenti stimati su pochi
+  anni sembrano aggiungere rumore più che informazione. B1, per esempio, porta nel 2011 la
+  correzione stimata sul solo 2010 (costante −0,32), che si rivela troppo forte.
+- **Coefficienti instabili.** Il backtest copre circa quattro anni nella stessa fase del ciclo,
+  una ripresa lenta: dopo il 2010 l'aspettativa SPF e lo spread BAA variano poco e la crescita
+  del payroll sale lentamente. Era un limite dichiarato prima di stimare, nell'addendum A.1: «Il
+  backtest 2011–2014 avrà quindi poca variazione temporale da sfruttare». Con 12–48 cluster
+  mensili e poca variazione, i coefficienti cambiano segno e grandezza da una finestra all'altra.
+- **Segno positivo del payroll.** È compatibile con almeno due spiegazioni non distinguibili qui:
+  - criteri di concessione più larghi nelle fasi di crescita, per cui i vintage dei periodi
+    buoni sono più rischiosi a parità di feature;
+  - altri trend di Lending Club nello stesso periodo (crescita della piattaforma, mix di
+    prodotto e di canali di funding), che il payroll, in salita costante, assorbe.
+
+  È l'ipotesi alternativa scritta nel §1 prima dei dati: il livello del default tra vintage
+  potrebbe dipendere soprattutto da scelte del lender che le macro non misurano.
+- **Sottostima del 2015.** Nel backtest le macro non spiegano il livello del default, quindi
+  non c'è evidenza che possano spiegare la sottostima del 2015 osservata nella Parte 1
+  (14,89% osservato contro il 13,7% del LightGBM calibrato). Anche B0 sottostima il 2014 di
+  circa 0,7 pp (13,05% contro 13,73%). La verifica sul 2015, risultato secondario e test già
+  osservato, è al milestone P2-4.
