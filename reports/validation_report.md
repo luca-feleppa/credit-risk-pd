@@ -840,3 +840,190 @@ con i dati, che questo disegno non permette di verificare.
   (14,89% osservato contro il 13,7% del LightGBM calibrato). Anche B0 sottostima il 2014 di
   circa 0,7 pp (13,05% contro 13,73%). La verifica sul 2015, risultato secondario e test già
   osservato, è al milestone P2-4.
+
+## 10. Parte 2: valutazione sul test 2015 (test già osservato)
+
+> **Test già osservato.** Il test 2015 è stato usato nella Parte 1: il tasso di default
+> (14,89%) e la sottostima del LightGBM (13,7%) erano noti prima della Parte 2 (§0 di
+> `PREREGISTRATION_v2.md`). Tutti i risultati di questa sezione sono su un test **già
+> osservato** e vanno letti con questa riserva.
+
+**Procedura** (addendum G, commit `0ca2bd6`, scritto prima di caricare il test):
+- **Congelamento:** SHA-256 di tutti i modelli, del dataset delle feature, delle tabelle macro e
+  delle PD di base dello stadio B in `reports/prereg_v2_freeze.json`, committati prima del test.
+- **Una sola esecuzione** di `python -m pd_model.final_p2 predict`: il 2026-12-12 dalle 18:03
+  alle 21:59, senza interruzioni né `--resume`. Il marcatore impedisce una seconda esecuzione.
+- **Metriche** calcolate dopo, solo dalle PD salvate, senza rileggere il test (`metrics`, dalle
+  22:09 alle 22:29). Il codice era stato provato prima sulle PD di validation (`dryrun`).
+- **Modifica al codice dopo il congelamento:** prima di calcolare le metriche si è aggiunta la
+  scrittura della tabella per mese dello stadio B, richiesta da G.4 («errore per mese») ma non
+  salvata. Nessun calcolo è cambiato.
+- **PD calibrata** con il calibratore congelato di ciascun braccio: è la base di tutte le
+  metriche e di tutti i confronti (G.2). La differenza di Gini sulle PD grezze è riportata
+  accanto, solo come stima puntuale, senza intervallo.
+
+### 10.1 Esito dei confronti primari
+
+Differenze di Gini sul test, bootstrap accoppiato (stessi indici per i due modelli, 1.000
+ricampionamenti, seed 42), IC percentile al **98,75%** (Bonferroni per 4, §4.7). Successo se la
+differenza è > 0 e l'estremo inferiore dell'IC è > 0.
+
+| Confronto | Domanda | Prestiti | Gini modello / A1 | Differenza (PD calibrata) | IC 98,75% | Differenza (PD grezza) | Differenza sulla validation | Esito |
+|---|---|---|---|---|---|---|---|---|
+| A3 − A1 (TabM) | D1 | 283.026 | 0,3825 / 0,3754 | **+0,0071** | [+0,0047; +0,0096] | +0,0067 | −0,0013 | criterio superato; **rilevanza pratica limitata**, **non robusto** |
+| A6 − A1 (FT-Transformer) | D1 | 283.026 | 0,3768 / 0,3754 | +0,0014 | [−0,0014; +0,0042] | +0,0010 | −0,0056 | non superato |
+| A5 − A1 (TabPFN, stessi prestiti) | D1 | 20.000 | 0,3552 / 0,3798 | **−0,0245** | [−0,0387; −0,0101] | −0,0246 | −0,0239 | non superato: A5 **significativamente peggiore** |
+| A2 − A1 (macro statali) | D2 | 283.026 | 0,3754 / 0,3754 | +0,00004 | [−0,0010; +0,0010] | −0,0003 | −0,0014 | non superato |
+
+- **A3 − A1.** È l'unico confronto primario che supera il criterio, ma con due segnalazioni
+  pre-registrate: la differenza è sotto 0,01 di Gini («statisticamente significativa ma di
+  rilevanza pratica limitata») e sulla validation 2014 il segno era opposto (−0,0013), quindi il
+  miglioramento è **non robusto** (G.3).
+- **A6 − A1.** Nessuna differenza significativa. Resta il limite del §8.2: FT-Transformer è
+  stato addestrato con 25 epoche invece di 50 e A6 non ha raggiunto un plateau.
+- **A2 − A1.** Le macro statali non cambiano la discriminazione del LightGBM: differenza
+  praticamente nulla, con segno diverso tra PD calibrata (+0,00004) e grezza (−0,0003).
+- **PD grezza e calibrata** portano alle stesse letture in tutti i confronti.
+
+**Ipotesi del §1:**
+
+| Ipotesi | Testo pre-registrato (sintesi) | Esito sul test già osservato |
+|---|---|---|
+| H1a | né TabM né FT-Transformer superano il LightGBM in modo significativo; un eventuale guadagno sarebbe < 0,01 | **respinta per TabM** (significativa, +0,0071), con un guadagno sotto 0,01 come previsto e non robusto; **confermata per FT-Transformer** |
+| H1b | TabPFN su CPU, con contesto limitato, non supera il LightGBM | **confermata**: A5 è significativamente peggiore |
+| H2 | le macro statali migliorano poco, guadagno positivo ma < 0,005 | guadagno di A2 praticamente nullo e non significativo; vedi anche i confronti secondari |
+
+### 10.2 A5 − A1: cosa misura il risultato
+
+- **Configurazione, non modello.** Come scritto al §4.4 prima dei dati, TabPFN-3.5 gira su CPU
+  con un contesto di **10.000 prestiti del train**, contro i **172.988** usati da A1. Il
+  confronto è sullo stesso campione fisso di 20.000 prestiti del test (tasso osservato 15,04%).
+  L'esito negativo misura **TabPFN in questa configurazione su CPU**, non TabPFN in generale:
+  con una GPU e un contesto più grande il confronto potrebbe dare un esito diverso, e questo
+  progetto non lo verifica.
+- **Lettura complementare: addendum E.1 (§8.4).** Sui 20.000 prestiti di validation, un
+  LightGBM addestrato sugli **stessi 10.000 prestiti del contesto** aveva un Gini di 0,3246,
+  contro 0,3481 di TabPFN (+0,024 per TabPFN). A parità di dati TabPFN discriminava quindi
+  meglio del LightGBM; lo svantaggio contro A1 dipende almeno in parte dalla dimensione del
+  contesto. È un confronto descrittivo sulla validation, senza intervalli, e **non è stato
+  ripetuto sul test**, che si usa una sola volta e solo per i confronti dell'addendum G.
+- **Coerenza.** La differenza sul test (−0,0245) è quasi uguale a quella sulla validation
+  (−0,0239).
+- **Costo.** 13.650 s (3,8 ore) su CPU per 20.000 prestiti del test, contro 1,5 s di A1 per
+  283.026 prestiti (§10.6).
+- **Nota dell'autore sulla classificazione di A5.** Prima del congelamento si era discusso di
+  trattare TabPFN come braccio esplorativo, vista la configurazione ridotta su CPU. Questa
+  decisione non è stata trascritta nel testo congelato, che al §4.7 elenca A5 − A1 tra i
+  quattro confronti primari, né compare nei commit del repository. Prima di calcolare le
+  metriche si è scelto di **seguire il testo congelato**: A5 − A1 resta primario e la
+  correzione di Bonferroni resta per 4 confronti. **Nessuna deviazione.**
+
+### 10.3 Confronti secondari e informativi (IC al 95%)
+
+| Confronto | Tipo | Differenza (PD calibrata) | IC 95% | Differenza (PD grezza) | Differenza sulla validation | Lettura |
+|---|---|---|---|---|---|---|
+| A4 − A3 (TabM con / senza macro) | secondario | +0,0009 | [+0,00003; +0,0018] | +0,0009 | −0,0011 | significativa, rilevanza limitata, non robusta |
+| A7 − A6 (FT-Transformer con / senza macro) | secondario | **−0,0092** | [−0,0113; −0,0069] | −0,0092 | −0,0081 | le macro **peggiorano** FT-Transformer |
+| A2s − A1 (macro come scarto, addendum A.4) | informativo | +0,0016 | [+0,0008; +0,0025] | +0,0012 | −0,0016 | significativa, rilevanza limitata, non robusta |
+| A2s − A2 | informativo | +0,0016 | [+0,0009; +0,0023] | +0,0016 | −0,0002 | significativa, rilevanza limitata, non robusta |
+
+- **Macro statali (D2) nel complesso.** Nessun guadagno rilevante: con LightGBM nullo, con TabM
+  piccolo e non robusto, con FT-Transformer negativo e significativo. La forma «scarto dalla
+  media nazionale» (A2s) dà un guadagno piccolo, che sulla validation aveva segno opposto.
+- **A7.** Il peggioramento di FT-Transformer con le macro si vedeva già sulla validation. A7 si
+  è fermato per early stopping all'epoca 17 (§8.2); con poche epoche le feature aggiuntive
+  possono pesare sull'addestramento, ma questo disegno non permette di verificarlo.
+
+### 10.4 Metriche per braccio
+
+PD calibrata, IC bootstrap al 95% del Gini (1.000 ricampionamenti dei prestiti, seed 42), PSI
+della PD tra train e test.
+
+| Braccio | Prestiti | AUC | Gini [IC 95%] | Gini PD grezza | KS | Brier | PD media | PSI |
+|---|---|---|---|---|---|---|---|---|
+| A1 LightGBM (Parte 1) | 283.026 | 0,6877 | 0,3754 [0,3702; 0,3808] | 0,3757 | 0,2716 | 0,11963 | 13,68% | 0,011 |
+| A2 LightGBM + macro statali | 283.026 | 0,6877 | 0,3754 [0,3702; 0,3810] | 0,3754 | 0,2710 | 0,11968 | 13,53% | 0,007 |
+| A2s LightGBM + macro come scarto | 283.026 | 0,6885 | 0,3770 [0,3718; 0,3823] | 0,3770 | 0,2719 | 0,11963 | 13,55% | 0,007 |
+| A3 TabM | 283.026 | 0,6912 | 0,3825 [0,3771; 0,3875] | 0,3825 | 0,2775 | 0,11936 | 13,81% | 0,011 |
+| A4 TabM + macro statali | 283.026 | 0,6917 | 0,3834 [0,3782; 0,3885] | 0,3834 | 0,2775 | 0,11941 | 13,55% | 0,007 |
+| A6 FT-Transformer | 283.026 | 0,6884 | 0,3768 [0,3713; 0,3819] | 0,3768 | 0,2749 | 0,11957 | 13,77% | 0,004 |
+| A7 FT-Transformer + macro statali | 283.026 | 0,6838 | 0,3676 [0,3624; 0,3727] | 0,3676 | 0,2650 | 0,12007 | 13,43% | 0,002 |
+| A5 TabPFN-3.5 (campione) | 20.000 | 0,6776 | 0,3552 [0,3342; 0,3762] | 0,3552 | 0,2499 | 0,12120 | 14,25% | 0,018 |
+| A1 sugli stessi 20.000 prestiti | 20.000 | 0,6899 | 0,3798 [0,3604; 0,4007] | 0,3798 | 0,2787 | 0,12036 | 13,75% | 0,013 |
+
+Tasso osservato: 14,89% sui 283.026 prestiti, 15,04% sul campione di A5. Il PSI di A5 usa come
+train il campione di 10.000 prestiti fuori dal contesto (G.3).
+
+- **Stabilità.** PSI della PD sotto 0,02 per tutti i bracci: **stabile** con le soglie della
+  Parte 1 (< 0,1).
+- **Calibrazione: tutti sottostimano.** PD media tra 13,4% e 14,3% contro il 14,89% osservato.
+  Per decili ([p2_test_calibration.md](tables/p2_test_calibration.md)) la PD è sotto il tasso
+  osservato in 10 decili su 10 per A1, A3, A4, A6 e A7, in 9 su 10 per A2 e A2s e in 8 su 10 per
+  A5, con scarti massimi tra 1,6 e 2,6 pp. È la stessa sottostima del 2015 vista nella Parte 1:
+  nessun braccio dello stadio A la corregge, e nessuno era stato costruito per farlo.
+
+### 10.5 Stadio B sul 2015 (risultato secondario)
+
+Non entra in nessun criterio di successo (G.4). B1 e B2 sono stimati sulla finestra 2010–2014
+(329.029 prestiti, 60 mesi) con le PD di base rolling-origin di P2-3 e applicati ai prestiti
+del 2015 con le macro real-time del 2015. B0 è la PD grezza del LightGBM della Parte 1.
+
+| Modello | PD media | Errore contro 14,89% | Errore per mese, pesato | Brier | Log-loss |
+|---|---|---|---|---|---|
+| B0 nessun aggiustamento | 13,05% | −1,84 pp | 1,84 pp | 0,11985 | 0,3936 |
+| B1 costante | 13,24% | −1,65 pp | 1,65 pp | 0,11978 | 0,3933 |
+| B2 macro | **13,71%** | **−1,18 pp** | **1,18 pp** | **0,11965** | **0,3927** |
+| *Riferimento: LightGBM calibrato della Parte 1* | *13,7%* | *−1,2 pp* | | | |
+
+- **Tutti sottostimano in tutti i 12 mesi** del 2015
+  ([p2_stage_b_2015_by_month.md](tables/p2_stage_b_2015_by_month.md)). B2 riduce l'errore, ma
+  resta sotto il tasso osservato di oltre 1 pp e arriva circa al livello del LightGBM calibrato
+  della Parte 1.
+
+**Coefficienti sulla finestra 2010–2014** (errori standard clusterizzati per mese):
+
+| Variabile | Segno atteso | Coefficiente (e.s.) | p |
+|---|---|---|---|
+| B1: costante | | +0,018 (0,012) | 0,12 |
+| B2: costante | | −0,057 (0,136) | 0,68 |
+| `spf_unemp_chg` | + | −0,024 (0,149) | 0,87 |
+| `baa_spread` | + | −0,021 (0,034) | 0,53 |
+| `payems_yoy` | − | **+0,078 (0,016)** | < 0,001 |
+
+**Lettura (ipotesi, non conclusioni).** Il miglioramento di B2 sul 2015 **non conferma H3**:
+- le due variabili con il segno atteso positivo hanno segno opposto e non sono significative;
+- l'unico coefficiente significativo, la crescita del payroll, ha **segno opposto
+  all'atteso**, come in tutte le finestre del backtest (§9.4);
+- nel 2015 la crescita del payroll è la più alta del periodo (media 2,14% contro 1,74% nel
+  2014), quindi il coefficiente positivo alza la PD. B2 si avvicina al tasso osservato per
+  questa via.
+
+È compatibile con l'ipotesi alternativa del §1 e con la lettura del §9.5: il payroll, in
+salita costante, assorbe un trend del livello del default tra vintage, non un effetto macro.
+Il risultato principale dello stadio B resta il backtest 2011–2014 (§9), **negativo**: lì B2
+era il peggiore dei tre.
+
+### 10.6 Tempi di inferenza sul test
+
+Tutti su CPU ([p2_test_timing.md](tables/p2_test_timing.md)):
+
+| Braccio | Prestiti | Tempo | Dispositivo |
+|---|---|---|---|
+| A1, A2, A2s | 283.026 | 1,4–1,6 s | LightGBM, 16 thread |
+| A3, A4 | 283.026 | 22 s, 16 s | PyTorch, 8 thread |
+| A6, A7 | 283.026 | 235 s, 253 s | PyTorch, 8 thread |
+| A5 | 20.000 | 13.650 s (3,8 h) | PyTorch, 8 thread, blocchi da 1.000 |
+
+Con le 3,7 ore sui 20.000 prestiti di validation, A5 resta dentro le 8 ore del §4.5.
+
+### 10.7 Tabelle
+
+- [p2_test_metrics.md](tables/p2_test_metrics.md): metriche per braccio, IC del Gini, PSI;
+- [p2_test_comparisons.md](tables/p2_test_comparisons.md): tutti i confronti con IC, differenza
+  sulla PD grezza e sulla validation, regole di lettura;
+- [p2_test_calibration.md](tables/p2_test_calibration.md): calibrazione per decili;
+- [p2_test_timing.md](tables/p2_test_timing.md): tempi di inferenza;
+- [p2_stage_b_2015.md](tables/p2_stage_b_2015.md),
+  [p2_stage_b_2015_coefficients.md](tables/p2_stage_b_2015_coefficients.md),
+  [p2_stage_b_2015_calibration.md](tables/p2_stage_b_2015_calibration.md),
+  [p2_stage_b_2015_by_month.md](tables/p2_stage_b_2015_by_month.md): stadio B sul 2015.

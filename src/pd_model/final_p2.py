@@ -400,6 +400,8 @@ def metrics(preds: dict[str, pd.DataFrame] | None = None, label: str = NOTE,
                              "Stage B coefficients on the 2010-2014 window (applied to 2015)")
         write_markdown_table(b["calibration"], t / "p2_stage_b_2015_calibration.md",
                              f"Stage B on the {label}: calibration by decile")
+        write_markdown_table(b["by_month"], t / "p2_stage_b_2015_by_month.md",
+                             f"Stage B on the {label}: observed rate and mean PD by issue month")
         out["stage_b"] = b
     summary = {"comparisons": comps.to_dict(orient="records"),
                "metrics": table.to_dict(orient="records")}
