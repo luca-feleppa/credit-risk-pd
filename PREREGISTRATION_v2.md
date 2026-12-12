@@ -909,3 +909,48 @@ riportano con il dispositivo. Tutti girano su CPU ma con thread diversi:
 - LightGBM: tutti i thread logici, come nella Parte 1 (`n_jobs=-1`).
 
 Il confronto è quindi indicativo, non a parità di risorse.
+
+---
+
+## Addendum F — 2026-12-12, chiarimenti di implementazione dello stadio B, prima di stimarlo
+
+Si aggiunge agli addendum A–E senza modificarli. Fissa dettagli che i §5.1–5.4 non specificano,
+prima di qualsiasi stima dello stadio B. Nessun dato dei prestiti è stato ancora usato per lo
+stadio B.
+
+- **Dati:**
+  - solo train (2007–2013) e validation (2014), cioè `load_splits()` senza test;
+  - **il 2015 non viene caricato in P2-3**: l'applicazione secondaria al 2015 appartiene al
+    milestone P2-4.
+- **PD di base (§5.2):**
+  - `LGBMClassifier` con i parametri di `gbm.DEFAULT_PARAMS`, più `num_leaves` 15,
+    `min_child_samples` 1.000 e `n_estimators` 801;
+  - nessun set di valutazione e nessun early stopping;
+  - stesse feature della Parte 1 (`model_feature_columns`) e stessi vincoli di monotonia;
+  - le categorie delle variabili categoriche sono quelle viste nei vintage di stima di
+    ciascun modello;
+  - la PD di base è `predict_proba` grezza.
+- **Verifica per *s* = 2014:**
+  - si confrontano le PD grezze sul 2014 con quelle del LightGBM congelato della Parte 1 e si
+    riporta la differenza assoluta massima;
+  - si considerano coincidenti se la differenza è sotto 1e-6;
+  - se non coincidono lo si documenta, ma per coerenza di costruzione si usa comunque il
+    modello ristimato del §5.2.
+- **Stima di B1 e B2:**
+  - `statsmodels` GLM binomiale con link logit e offset `logit(PD_base)`;
+  - PD di base limitata a [1e-6, 1 − 1e-6] prima del logit;
+  - costante più le 3 macro del §3.4 **nelle unità originali**, senza standardizzazione:
+    punti percentuali per `spf_unemp_chg` e `baa_spread`, variazione % annua per `payems_yoy`;
+  - errori standard clusterizzati per mese di emissione (`cov_type="cluster"`);
+  - B1 è lo stesso modello con la sola costante.
+- **Metrica principale:** Σ_t n_t · |PD media prevista_t − tasso osservato_t| / Σ_t n_t sugli
+  anni 2011–2014. Si riporta anche la media semplice per anno.
+- **Bootstrap del criterio 2:**
+  - si ricampionano con reinserimento i 48 mesi di emissione 2011–2014 (1.000 volte, seed 42);
+  - in ogni replica la differenza di Brier B2 − B1 si calcola su tutti i prestiti dei mesi
+    estratti, quindi pesata per prestiti;
+  - le previsioni sono quelle del backtest: i modelli non si ristimano nelle repliche;
+  - IC al 95% percentile, come nella Parte 1.
+- **Metriche secondarie:** Brier e log-loss sui prestiti 2011–2014, errore per mese pesato per
+  prestiti, calibrazione per decili sul 2011–2014 e coefficienti di ogni finestra con gli
+  errori clusterizzati.
