@@ -1030,3 +1030,84 @@ dichiarato «test già osservato».
   - errore per mese;
   - coefficienti della finestra 2010–2014.
 - Non entra in nessun criterio di successo.
+
+---
+
+## Risultati (aggiunti dopo la valutazione sul test)
+
+Sezione aggiunta il 2026-12-12, dopo la valutazione sul test 2015. Riporta i risultati che il
+§9 «Risultati» del testo congelato lasciava da compilare. Il §9 resta com'era nel testo
+congelato (tag `prereg-v2-freeze`).
+
+**Il test 2015 è già stato osservato nella Parte 1** (§0): tutti i risultati su questo anno sono
+su un test già osservato.
+
+**Riferimenti:**
+- valutazione sul test (P2-4): commit `ef406952d88f0294a2919ce92d0be0a0f7af4b74`;
+- congelamento prima del test: `reports/prereg_v2_freeze.json`, commit `0ca2bd6`;
+- predizioni: una sola esecuzione di `final_p2 predict`, il 2026-12-12 dalle 18:03 alle 21:59;
+- risultati completi: §8–10 di `reports/validation_report.md` e tabelle `reports/tables/p2_*`.
+
+**Deviazioni:** nessuna. La decisione di trattare TabPFN come analisi esplorativa, presa prima
+del congelamento ma non trascritta, non è stata applicata. A5 − A1 è rimasto primario come al
+§4.7, con Bonferroni per 4 (§10.2 del rapporto).
+
+### Stadio A: confronti primari (§4.7)
+
+Differenze di Gini sul test sulla PD calibrata, bootstrap accoppiato (1.000 ricampionamenti,
+seed 42), IC percentile al 98,75%. Successo se la differenza è > 0 e l'estremo inferiore dell'IC
+è > 0.
+
+| Confronto | Domanda | Prestiti | Differenza | IC 98,75% | Differenza (PD grezza) | Differenza sulla validation | Esito |
+|---|---|---|---|---|---|---|---|
+| A3 − A1 (TabM vs LightGBM) | D1 | 283.026 | +0,0071 | [+0,0047; +0,0096] | +0,0067 | −0,0013 | **criterio superato**; rilevanza pratica limitata (< 0,01); non robusto (validation negativa) |
+| A6 − A1 (FT-Transformer vs LightGBM) | D1 | 283.026 | +0,0014 | [−0,0014; +0,0042] | +0,0010 | −0,0056 | non superato |
+| A5 − A1 (TabPFN vs LightGBM, stessi prestiti) | D1 | 20.000 | −0,0245 | [−0,0387; −0,0101] | −0,0246 | −0,0239 | non superato; A5 significativamente peggiore |
+| A2 − A1 (LightGBM con vs senza macro statali) | D2 | 283.026 | +0,00004 | [−0,0010; +0,0010] | −0,0003 | −0,0014 | non superato |
+
+### Stadio A: confronti secondari e informativi (IC al 95%)
+
+| Confronto | Tipo | Differenza | IC 95% | Differenza sulla validation | Lettura |
+|---|---|---|---|---|---|
+| A4 − A3 (TabM con vs senza macro) | secondario | +0,0009 | [+0,00003; +0,0018] | −0,0011 | significativa, rilevanza limitata, non robusta |
+| A7 − A6 (FT-Transformer con vs senza macro) | secondario | −0,0092 | [−0,0113; −0,0069] | −0,0081 | significativamente peggiore |
+| A2s − A1 (addendum A.4) | informativo | +0,0016 | [+0,0008; +0,0025] | −0,0016 | significativa, rilevanza limitata, non robusta |
+| A2s − A2 (addendum A.4) | informativo | +0,0016 | [+0,0009; +0,0023] | −0,0002 | significativa, rilevanza limitata, non robusta |
+
+### Ipotesi del §1
+
+| Ipotesi | Esito |
+|---|---|
+| H1a | respinta per TabM (differenza significativa, sotto 0,01 come previsto, non robusta); confermata per FT-Transformer |
+| H1b | confermata: TabPFN non supera il LightGBM ed è significativamente peggiore |
+| H2 | guadagno delle macro statali nel LightGBM praticamente nullo e non significativo |
+| H3 | non confermata: il criterio del §5.4 non è superato nel backtest |
+
+### Stadio B (§5.4)
+
+**Backtest 2011–2014 (prova principale): criterio non superato su entrambe le condizioni.**
+
+| Metrica (prestiti 2011–2014) | B0 | B1 | B2 |
+|---|---|---|---|
+| Errore assoluto per anno, pesato per prestiti | **0,63 pp** | 1,11 pp | 2,11 pp |
+| Brier | 0,10921 | 0,10928 | 0,10982 |
+
+- Condizione 1, B2 con l'errore più basso di B0 e B1: non superata.
+- Condizione 2, IC al 95% della differenza di Brier B2 − B1 tutto sotto zero: non superata.
+  La differenza è +0,00054, IC da +0,00043 a +0,00066 (bootstrap a blocchi per mese).
+- `payems_yoy` ha segno opposto all'atteso, significativo, in tutte le finestre dal 2010–11.
+
+**2015 (risultato secondario, addendum G.4; non entra nei criteri di successo):**
+
+| Modello | PD media | Errore contro 14,89% | Brier | Log-loss |
+|---|---|---|---|---|
+| B0 | 13,05% | −1,84 pp | 0,11985 | 0,3936 |
+| B1 | 13,24% | −1,65 pp | 0,11978 | 0,3933 |
+| B2 | 13,71% | −1,18 pp | 0,11965 | 0,3927 |
+
+- Il LightGBM calibrato della Parte 1 prevede il 13,7%.
+- I coefficienti della finestra 2010–2014 sono:
+  - `spf_unemp_chg` −0,024 (e.s. 0,149);
+  - `baa_spread` −0,021 (0,034);
+  - `payems_yoy` +0,078 (0,016, p < 0,001), con segno opposto all'atteso.
+- Il miglioramento di B2 sul 2015 passa da questo coefficiente e non conferma H3.
