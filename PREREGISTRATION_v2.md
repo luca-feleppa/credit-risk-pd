@@ -954,3 +954,79 @@ stadio B.
 - **Metriche secondarie:** Brier e log-loss sui prestiti 2011–2014, errore per mese pesato per
   prestiti, calibrazione per decili sul 2011–2014 e coefficienti di ogni finestra con gli
   errori clusterizzati.
+
+---
+
+## Addendum G — 2026-12-12, implementazione di P2-4, prima di leggere il test 2015
+
+Si aggiunge agli addendum A–F senza modificarli. Fissa i dettagli della valutazione sul 2015
+che i §4.7 e §5.4 non specificano. È scritto e committato prima di caricare il test.
+
+**Il test 2015 è già stato osservato nella Parte 1** (§0): ogni risultato su questo anno è
+dichiarato «test già osservato».
+
+### G.1 Una sola esecuzione
+
+- **Congelamento:** prima del test si salva in `reports/prereg_v2_freeze.json`, committato con
+  questo addendum, lo SHA-256 di:
+  - tutti i modelli: A1 `gbm.joblib` della Parte 1, A2, A2s, A3, A4, A5, A6, A7;
+  - il dataset delle feature e le due tabelle macro;
+  - le PD di base 2010–2014 dello stadio B.
+- **Comando unico** `python -m pd_model.final_p2 predict`:
+  - è l'unico punto del codice che legge il test;
+  - rifiuta di partire se un file differisce dal congelamento;
+  - scrive un marcatore e non riparte una seconda volta;
+  - salva le PD di ciascun braccio appena calcolate. Dopo un'interruzione, `--resume`
+    completa solo i bracci mancanti e non ricalcola quelli già fatti.
+- **Metriche** dalle PD salvate, senza rileggere il test (`metrics`). Se il codice delle
+  metriche richiede una correzione, la si documenta e le PD non si ricalcolano.
+- Il codice delle metriche è stato provato prima sulle PD di validation (`dryrun`).
+
+### G.2 PD e campioni
+
+- **PD calibrata** con il calibratore congelato di ciascun braccio, come nelle tabelle della
+  Parte 1 e dello stadio A. Su questa si calcolano tutte le metriche e i confronti.
+- La differenza di Gini sulle PD grezze si riporta accanto, solo come informazione.
+- **A5:** campione casuale fisso di **20.000** prestiti del test
+  (`foundation.evaluation_sample`, seed 42). È il ripiego del §4.4, già applicato «per set»
+  alla validation; blocchi da 1.000 (addendum C).
+  - A1 è valutato sugli stessi prestiti.
+  - Il tempo previsto è di circa 3,7 ore su CPU. Insieme alla validation fa circa 7,5 ore per
+    i due campioni, dentro le 8 ore del §4.5.
+  - Il campione di train da 10.000 prestiti dell'addendum A.5 (1,9 ore) è in più e non era
+    nella stima del §4.4.
+
+### G.3 Bootstrap, confronti e regole di lettura
+
+- **Bootstrap:** ricampionamento con reinserimento dei prestiti del test, 1.000 volte, seed 42,
+  IC percentile.
+  - Nei confronti è **accoppiato**: stessi indici per i due modelli.
+  - Per A5 − A1 si ricampionano i 20.000 prestiti del campione.
+- **Confronti primari**, con IC al **98,75%** (Bonferroni per 4):
+  - A3 − A1, A6 − A1, A5 − A1, A2 − A1;
+  - successo se la differenza è > 0 e l'estremo inferiore dell'IC è > 0.
+- **Altri confronti:**
+  - secondari, al 95%: A4 − A3 e A7 − A6;
+  - informativi, al 95% (addendum A.4): A2s − A1 e A2s − A2.
+- **Rilevanza pratica:** una differenza significativa sotto 0,01 di Gini è «di rilevanza
+  pratica limitata».
+- **Robustezza:** una differenza significativa sul test con differenza negativa sulla
+  validation 2014 è «non robusta». Per A5 − A1 la validation è il campione di 20.000 prestiti.
+- **Per ogni braccio:**
+  - AUC, Gini con IC al 95%, KS e Brier;
+  - PD media contro tasso osservato e calibrazione per decili;
+  - PSI della PD tra train e test, con le soglie della Parte 1. Per A5 il train è il campione
+    di 10.000 prestiti fuori dal contesto.
+
+### G.4 Stadio B sul 2015 (risultato secondario)
+
+- **B0:** PD grezza del LightGBM della Parte 1 (§5.2), cioè la `pd_raw` di A1 sul test.
+- **B1 e B2:** stimati sulla finestra **2010–2014**, con le PD di base rolling-origin di P2-3,
+  e applicati ai prestiti del 2015 con le macro real-time del 2015.
+- **Si riportano:**
+  - PD media prevista contro il 14,89% osservato e contro il 13,7% del LightGBM calibrato
+    della Parte 1;
+  - Brier, log-loss e calibrazione per decili;
+  - errore per mese;
+  - coefficienti della finestra 2010–2014.
+- Non entra in nessun criterio di successo.
