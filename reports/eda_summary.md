@@ -1,5 +1,10 @@
 # EDA — Sintesi e decisioni proposte (milestone 3)
 
+> **Documento storico del milestone 3.** Le decisioni proposte qui sono state poi approvate e
+> applicate in [PREREGISTRATION.md](../PREREGISTRATION.md) (§6.1). Alcune cifre sono state
+> corrette nella revisione del 2026-12-18 (errata del
+> [rapporto di validazione](validation_report.md#errata-dopo-la-revisione-del-2026-12-18)).
+
 > **Abstract (EN).** Exploratory analysis of the 618,584 loans in the perimeter. Target-based
 > analyses (default rates, WoE, preliminary IV) use the train vintages 2007–2013 only; the
 > comparisons across sets (missing values, column availability, distributions, PSI) use no target.
@@ -50,7 +55,7 @@ con il binning ottimale della scorecard al milestone 4.
    per il rischio: default 12,3% prima di 2012-08 contro 12,5% dopo.
 
 6. **La loro instabilità è un artefatto del blocco di missing.** Il PSI train→test di queste variabili
-   va da 0,6 a 3,9. Ricalcolato usando solo i prestiti del train emessi da quando la variabile esiste,
+   va da 0,07 a 3,9 (oltre 0,6 per 33 su 37). Ricalcolato usando solo i prestiti del train emessi da quando la variabile esiste,
    scende sotto 0,10 per 36 su 37. L'unica eccezione è `num_tl_120dpd_2m`, con 0,15
    (`eda_psi_train_vs_test.png`). Su questo sotto-campione alcune hanno IV utile:
    `tot_hi_cred_lim` 0,077, `bc_open_to_buy` 0,076, `avg_cur_bal` 0,069.
@@ -87,7 +92,7 @@ con il binning ottimale della scorecard al milestone 4.
     - `addr_state`: IV 0,015, sotto la soglia (NV 17,0%, minimo 10,2%; `eda_default_by_state.png`).
 
 13. **Le variabili di base sono stabili; tre campi del processo del lender no.** PSI train→test:
-    - `fico_mid` 0,057, `dti` 0,085, `annual_inc` 0,011, `revol_util` 0,037, `loan_to_income` 0,004:
+    - `fico_mid` 0,057, `dti` 0,084, `annual_inc` 0,011, `revol_util` 0,037, `loan_to_income` 0,004:
       stabili.
     - `initial_list_status`: PSI 0,77. La quota di prestiti "whole" passa dal 18% del train al 59% del
       test, ma l'IV è 0,0006: è un canale di funding, non un attributo del debitore.
@@ -96,8 +101,9 @@ con il binning ottimale della scorecard al milestone 4.
     - `purpose`: PSI 0,106, da monitorare.
 
 14. **Cambio di policy sul DTI.** Nel train il DTI non supera mai 34,99. In validation 2.240 prestiti
-    hanno DTI > 35, nel test 9.715 (3,4%). Il modello dovrà quindi estrapolare. Nel test compaiono
-    anche 5 prestiti con DTI = 999 (valore sentinella) e 2 con reddito annuo pari a 0.
+    hanno DTI > 35, nel test 9.714 (3,4%; 9.715 contando il valore sentinella 999). Il modello dovrà quindi estrapolare. Nel test compaiono
+    anche 1 prestito con DTI = 999 (valore sentinella) e 2 con reddito annuo pari a 0 (DTI
+    mancante, richieste cointestate).
 
 ---
 

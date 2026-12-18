@@ -106,6 +106,19 @@ def test_scorecard_points_reproduce_score(loans: dict[str, pd.DataFrame]) -> Non
     assert points == pytest.approx(sc.score(row)[0])
 
 
+def test_points_table_missing_bins_match_score(loans: dict[str, pd.DataFrame]) -> None:
+    """The published points of the Missing bins are the points the model awards."""
+    train = loans["train"]
+    sc = Scorecard().fit(train[FEATURES], train[config.TARGET])
+    table = sc.points_table()
+    missing = table[table["Bin"] == "Missing"].set_index("variable")
+    assert set(missing.index) == set(sc.features_)
+    row = train.iloc[[0]].copy()
+    row[sc.features_] = np.nan
+    assert missing["points"].sum() == pytest.approx(sc.score(row)[0])
+    assert not table["Bin"].str.contains("ArrowStringArray|dtype", regex=True).any()
+
+
 def test_gbm_early_stopping_and_calibration(loans: dict[str, pd.DataFrame]) -> None:
     train, val = loans["train"], loans["validation"]
     model = fit_gbm(

@@ -102,12 +102,16 @@ def plot_calibration(
     ax.plot([0, lim], [0, lim], color="grey", linestyle="--", linewidth=0.8)
     ax.set_xlim(0, lim)
     ax.set_ylim(0, lim)
+    after = calibration_table(y, p_after, n_bins)
+    under = int((after["observed_rate"] > after["mean_pd"]).sum())
     verdict = "improves" if b_after < b_before else "does not improve"
-    prefix = f"{model}: c" if model else "C"
+    prefix = f"{model}: " if model else ""
     in_sample = "\n(in-sample: the calibrator is fitted on this sample)"
     note = in_sample if sample == "validation" else ""
-    ax.set_title(f"{prefix}alibration {verdict} the Brier score on {sample}; "
-                 f"observed rate {np.mean(y):.1%}{note}", fontsize=9)
+    ax.set_title(f"{prefix}{under}/{n_bins} deciles under-predicted on {sample} after "
+                 f"calibration\nmean PD {np.mean(p_before):.1%} -> {np.mean(p_after):.1%} vs "
+                 f"{np.mean(y):.1%} observed; Brier {verdict} "
+                 f"({b_before:.4f} -> {b_after:.4f}){note}", fontsize=9)
     ax.set_xlabel("Mean predicted PD (decile)")
     ax.set_ylabel("Observed default rate")
     ax.legend(loc="upper left", fontsize=8)
@@ -178,7 +182,9 @@ def plot_vintage_pd(table: pd.DataFrame, path: Path, model: str = config.MAIN_MO
     gap = last["mean_pd"] - last["observed_rate"]
     ax.set_title(f"The model under-predicts the {int(last['issue_year'])} vintage by "
                  f"{abs(gap) * 100:.1f} points ({last['mean_pd']:.1%} vs "
-                 f"{last['observed_rate']:.1%} observed)", fontsize=10)
+                 f"{last['observed_rate']:.1%} observed)\n"
+                 "Train years are in-sample; the validation year is matched by the calibration",
+                 fontsize=10)
     ax.set_xlabel("Issue year")
     ax.set_ylabel("Default rate")
     ax.legend(loc="upper left", fontsize=8, frameon=False)
@@ -278,7 +284,10 @@ def metrics_table(metrics: dict[str, dict[str, dict[str, float]]]) -> pd.DataFra
         for split, by_model in metrics.items()
         for model, values in by_model.items()
     ]
-    return pd.DataFrame(rows).sort_values(["model", "split"]).reset_index(drop=True)
+    table = pd.DataFrame(rows).sort_values(["model", "split"]).reset_index(drop=True)
+    if "n" in table.columns:
+        table["n"] = table["n"].astype(int)
+    return table
 
 
 def to_markdown(df: pd.DataFrame, floatfmt: str = ".4f") -> str:
@@ -300,12 +309,13 @@ def write_markdown_table(df: pd.DataFrame, path: Path, title: str) -> Path:
     return path
 
 
-def write_table(df: pd.DataFrame, stem: Path) -> tuple[Path, Path]:
-    """Write ``df`` as ``<stem>.csv`` and ``<stem>.md``."""
+def write_table(df: pd.DataFrame, stem: Path, title: str | None = None) -> tuple[Path, Path]:
+    """Write ``df`` as ``<stem>.csv`` and ``<stem>.md`` (with a ``# title`` if given)."""
     stem.parent.mkdir(parents=True, exist_ok=True)
     csv_path, md_path = stem.with_suffix(".csv"), stem.with_suffix(".md")
     df.to_csv(csv_path, index=False)
-    md_path.write_text(to_markdown(df), encoding="utf-8")
+    heading = f"# {title}\n\n" if title else ""
+    md_path.write_text(heading + to_markdown(df), encoding="utf-8")
     return csv_path, md_path
 
 
@@ -402,7 +412,9 @@ def main() -> None:
     preds = pd.read_parquet(MODELS_DIR / "predictions.parquet")
     metrics = json.loads((MODELS_DIR / "metrics.json").read_text(encoding="utf-8"))
     table = metrics_table(metrics["metrics"])
-    write_table(table, config.REPORTS_DIR / "metrics")
+    write_table(table, config.REPORTS_DIR / "metrics",
+                "Metrics of every model on every split "
+                "(test 2015 evaluated once, after the freeze)")
 
     sample = "test" if "test" in set(preds[SPLIT_COL]) else "validation"
     if sample == "validation":

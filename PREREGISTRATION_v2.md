@@ -1078,9 +1078,9 @@ seed 42), IC percentile al 98,75%. Successo se la differenza è > 0 e l'estremo 
 
 | Ipotesi | Esito |
 |---|---|
-| H1a | respinta per TabM (differenza significativa, sotto 0,01 come previsto, non robusta); confermata per FT-Transformer |
+| H1a | respinta per TabM (differenza significativa, sotto 0,01 come previsto, non robusta); per FT-Transformer non smentita (nessuna differenza significativa, con 25 epoche e senza plateau) |
 | H1b | confermata: TabPFN non supera il LightGBM ed è significativamente peggiore |
-| H2 | guadagno delle macro statali nel LightGBM praticamente nullo e non significativo |
+| H2 | non confermata: stima puntuale positiva e sotto 0,005 (+0,00004), ma l'IC al 98,75% [−0,0010; +0,0010] include zero |
 | H3 | non confermata: il criterio del §5.4 non è superato nel backtest |
 
 ### Stadio B (§5.4)
@@ -1101,7 +1101,7 @@ seed 42), IC percentile al 98,75%. Successo se la differenza è > 0 e l'estremo 
 
 | Modello | PD media | Errore contro 14,89% | Brier | Log-loss |
 |---|---|---|---|---|
-| B0 | 13,05% | −1,84 pp | 0,11985 | 0,3936 |
+| B0 | 13,04% | −1,84 pp | 0,11985 | 0,3936 |
 | B1 | 13,24% | −1,65 pp | 0,11978 | 0,3933 |
 | B2 | 13,71% | −1,18 pp | 0,11965 | 0,3927 |
 
@@ -1111,3 +1111,28 @@ seed 42), IC percentile al 98,75%. Successo se la differenza è > 0 e l'estremo 
   - `baa_spread` −0,021 (0,034);
   - `payems_yoy` +0,078 (0,016, p < 0,001), con segno opposto all'atteso.
 - Il miglioramento di B2 sul 2015 passa da questo coefficiente e non conferma H3.
+
+### Nota di revisione (2026-12-18, dopo una revisione del repository)
+
+Il testo congelato (§0–§9) e gli addendum restano invariati. Questa nota completa i risultati
+con tre punti che non erano scritti; nessuno cambia un esito.
+
+- **A4 con 50 epoche massime.** La stima di A4 (TabM con macro statali) era 8,2 ore con 100
+  epoche, sopra le 8: per il rimedio del §4.5 (punto 1) il massimo di epoche è stato dimezzato
+  a 50. La configurazione scelta (2 × 256) ha usato tutte le 50 epoche (migliore la 46), quindi
+  il limite è stato vincolante; A3 si era fermato per early stopping all'epoca 45 (migliore la
+  35) con 100 epoche massime. Il confronto A4 − A3 mescola l'effetto delle macro con quello del
+  limite di epoche.
+- **Esiti non real-time nel backtest dello stadio B.** Le macro sono real-time, gli esiti no:
+  per prevedere l'anno *t* il modello di livello è stimato sui default dei vintage fino a
+  *t*−1, che per prestiti a 36 mesi sono osservabili per intero solo intorno a *t*+2. Anche i
+  modelli di base rolling riusano gli iperparametri della Parte 1, scelti sul 2014. Il disegno
+  è quindi fuori campione lungo i vintage, non in tempo reale, e favorisce B1 e B2: il
+  risultato negativo ne esce rafforzato.
+- **Offset del 2015.** Nel backtest l'offset di ogni anno viene da un modello stimato fino
+  all'anno precedente; sul 2015 (§5.2, come pre-registrato) l'offset è la PD del LightGBM della
+  Parte 1, stimato fino al 2013. I numeri del 2015 non sono quindi del tutto omogenei con
+  quelli del backtest.
+- **Correzioni di forma** in questa sezione: B0 sul 2015 è 13,04% (0,1304), non 13,05%; il
+  verdetto su H1a per FT-Transformer è «non smentita» invece di «confermata»; il verdetto su H2
+  è ora esplicito.

@@ -18,13 +18,21 @@ Pipeline (all estimated on the training set):
 6. calibration on the validation set (``python -m pd_model.scorecard``).
 
 Flags (``not_collected_*``, ``*_missing``) are never candidates: the special
-and missing bins already carry that information.
+and missing bins were meant to carry that information.
+
+Known defect (found after the freeze, documented in the validation report,
+not corrected because the model is frozen): ``woe_transform`` keeps the
+optbinning defaults ``metric_missing=0`` and ``metric_special=0``, so at
+prediction time the Special and Missing bins get WoE 0 (population average)
+instead of their empirical WoE. Their bins exist in the binning (and count in
+the IV used for selection), but the model does not use their own WoE.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -143,7 +151,12 @@ def fit_binning(
 
 
 def woe_transform(binnings: dict[str, OptimalBinning], X: pd.DataFrame) -> pd.DataFrame:
-    """WoE-encode the columns of ``X`` that have a fitted binning."""
+    """WoE-encode the columns of ``X`` that have a fitted binning.
+
+    Uses the optbinning defaults ``metric_missing=0`` and ``metric_special=0``:
+    Special and Missing values are encoded as WoE 0, not their empirical WoE
+    (known defect of the frozen scorecard, kept as is; see the module docstring).
+    """
     return pd.DataFrame(
         {col: optb.transform(column_input(X, col), metric="woe") for col, optb in binnings.items()},
         index=X.index,
@@ -318,7 +331,15 @@ class Scorecard:
         return table.sort_values("iv", ascending=False)
 
     def points_table(self) -> pd.DataFrame:
-        """Points per bin: ``-factor * coef * WoE + (offset - factor * intercept) / k``."""
+        """Points per bin: ``-factor * coef * WoE_applied + (offset - factor * intercept) / k``.
+
+        ``WoE`` is the empirical WoE of the bin in the binning table; ``WoE_applied``
+        is the value the model actually uses. ``woe_transform`` keeps the optbinning
+        defaults (``metric_missing=0``, ``metric_special=0``), so the Special and
+        Missing bins are scored at WoE 0 (population average), not at their
+        empirical WoE. The points follow ``WoE_applied``, so that summing the points
+        of a loan reproduces ``score``.
+        """
         factor, offset = scaling_factors()
         params = self.result_.params  # type: ignore[union-attr]
         shared = (offset - factor * params["const"]) / len(self.features_)
@@ -326,11 +347,32 @@ class Scorecard:
         for col in self.features_:
             bt = self.binnings_[col].binning_table.build()
             bt = bt.loc[bt.index != "Totals", ["Bin", "Count", "Event rate", "WoE"]]
+            label = bt["Bin"].map(_bin_label)
+            applied = bt["WoE"].astype(float).where(~label.isin(["Special", "Missing"]), 0.0)
             bt = bt.assign(
-                variable=col, points=-factor * params[col] * bt["WoE"].astype(float) + shared
+                Bin=label, WoE_applied=applied, variable=col,
+                points=-factor * params[col] * applied + shared,
             )
             rows.append(bt)
         return pd.concat(rows, ignore_index=True)
+
+
+def _bin_label(value: object) -> str:
+    """Readable bin label: categorical bins (arrays of categories) joined by commas."""
+    if isinstance(value, str):
+        return value
+    if hasattr(value, "__len__"):
+        return ", ".join(map(str, list(value)))  # type: ignore[arg-type]
+    return str(value)
+
+
+def write_points_table(model: Scorecard, path: Path) -> Path:
+    """Write the points table of a fitted scorecard as markdown."""
+    return write_markdown_table(
+        model.points_table(), path,
+        "Scorecard: points per bin (600 points at odds 50:1, PDO 20); Special and Missing "
+        "bins are scored at WoE 0 (column WoE_applied), not at their empirical WoE",
+    )
 
 
 def main() -> None:
@@ -355,10 +397,7 @@ def main() -> None:
                          "Scorecard: IV and selection outcome of every candidate (train)")
     write_markdown_table(model.sign_table(), TABLES_DIR / "m4_scorecard_coefficients.md",
                          "Scorecard: coefficients, expected and obtained signs (train)")
-    points = model.points_table()
-    points["Bin"] = points["Bin"].astype(str)
-    write_markdown_table(points, TABLES_DIR / "m4_scorecard_points.md",
-                         "Scorecard: points per bin (600 points at odds 50:1, PDO 20)")
+    write_points_table(model, TABLES_DIR / "m4_scorecard_points.md")
     write_markdown_table(cv, TABLES_DIR / "m4_scorecard_calibration_cv.md",
                          f"Scorecard calibration, 5-fold CV Brier on validation "
                          f"(chosen: {calibrator.method})")

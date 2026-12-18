@@ -2,27 +2,31 @@
 
 > **Abstract (EN).** A Probability of Default (PD) model for 36-month Lending Club loans issued
 > 2007–2015, built with a pre-registered methodology. Hypotheses, metrics and the success
-> criterion were fixed before touching the test set. Validation is out-of-time (train 2007–2013,
+> criterion were fixed before any model was evaluated on the test set. Validation is out-of-time (train 2007–2013,
 > validation 2014, test 2015), and information not known at origination is strictly removed. The
 > score is independent of the lender's grade, sub-grade and interest rate, and is benchmarked
 > against the lender's `sub_grade`.
 >
 > **Result:** on 283,026 test loans the calibrated LightGBM reaches a Gini of **0.375** vs
-> **0.357** for `sub_grade`. The paired bootstrap gap is +0.019 (95% CI +0.014 to +0.024), so the
-> pre-registered criterion is **met**; the gain is statistically clear but economically modest.
+> **0.357** for `sub_grade`. The paired bootstrap gap is +0.019 on unrounded values (95% CI
+> +0.014 to +0.023), so the pre-registered criterion is **met**: the interval excludes zero, but
+> the gain is modest in practical terms.
 > Two negative results are reported:
 > - the WoE scorecard is worse than `sub_grade` on the test set;
-> - every model under-predicts the 2015 default rate (13.7% vs 14.9%). The calibration was not
->   corrected after seeing the test.
+> - every model under-predicts the 2015 default rate (main LightGBM: 13.7% vs 14.9% observed).
+>   The calibration was not corrected after seeing the test.
 >
 > **Part 2** (second pre-registration, frozen before any macro data or training) asks whether
-> new architectures and real-time macro data improve on that LightGBM. Real-time means vintage
-> data as published before each loan's application. The 2015 test had already been seen in
+> new architectures and real-time macro data improve on that LightGBM. Real-time means the vintage
+> published before an information date set conservatively at the first day of the month before
+> issuance (the application date is not observed). The 2015 test had already been seen in
 > Part 1, and every result on it is labelled so. Primary comparisons use a paired bootstrap
 > with Bonferroni-adjusted 98.75% CIs:
-> - **TabM** beats the LightGBM by +0.007 Gini (CI +0.005 to +0.010). The pre-registered
+> - **TabM** beats the LightGBM by +0.007 Gini (CI +0.0047 to +0.0096). The pre-registered
 >   criterion is met, but the gain is below 0.01 and had the opposite sign on validation.
-> - **FT-Transformer** and **state macro data** bring no significant gain.
+> - **FT-Transformer** and **state macro data** bring no significant gain in the primary
+>   comparisons (state macro on TabM: +0.0009, significant at 95% but not robust; on
+>   FT-Transformer: −0.009).
 > - **TabPFN-3.5** is significantly worse (−0.025), with a 10,000-loan context on CPU against
 >   172,988 training loans for the LightGBM.
 > - **National macro data** (expected unemployment, credit spread, payroll growth) do not fix
@@ -30,7 +34,8 @@
 
 **In una riga:** modello PD indipendente dalle variabili del lender, validato out-of-time su
 283.026 prestiti del 2015. **Gini test 0,375 contro 0,357 del `sub_grade` di Lending Club**:
-differenza +0,019, IC bootstrap al 95% da +0,014 a +0,024, quindi il criterio pre-registrato è
+differenza +0,019 sui valori non arrotondati (0,3754 − 0,3568), IC bootstrap al 95% da +0,014 a
++0,023, quindi il criterio pre-registrato è
 superato.
 
 **Parte 2 in una riga:** reti neurali tabellari, TabPFN e dati macro real-time non migliorano in
@@ -41,10 +46,11 @@ pratica e senza conferma sulla validation ([sezione 8](#8-parte-2-macro-aspettat
 
 ## 1. Perché questo progetto
 
-Il progetto mostra il lavoro di un *credit risk analyst* su dati reali, con lo stesso rigore usato in
-un contesto di convalida bancaria:
+Il progetto mostra il lavoro di un *credit risk analyst* su dati reali, con un impianto ispirato alla
+convalida dei modelli in banca. Il rapporto è scritto dallo sviluppatore, quindi ne riprende la
+struttura ma non è una convalida indipendente:
 
-- ipotesi, metriche e criterio di successo fissati **prima** di guardare il test set
+- ipotesi, metriche e criterio di successo fissati **prima** di valutare qualunque modello sul test set
   ([PREREGISTRATION.md](PREREGISTRATION.md)). Prima della valutazione i modelli sono stati
   congelati con un commit, il tag `prereg-freeze` e gli hash SHA-256;
 - validazione **out-of-time**, senza nessuna informazione dal futuro;
@@ -102,7 +108,7 @@ includerli sovrastimerebbe il tasso di default dei vintage recenti (**bias di ce
 |---|---|---:|---:|---|
 | Train | 2007–2013 | 172.988 | 12,4% | stima dei modelli |
 | Validation | 2014 | 162.570 | 13,7% | tuning, early stopping, calibrazione, scelta del modello principale |
-| Test | 2015 | 283.026 | 14,9% | usato **una sola volta**, dopo il freeze |
+| Test | 2015 | 283.026 | 14,9% | valutato **una sola volta** per la Parte 1, dopo il freeze; riusato nella Parte 2 come «test già osservato» |
 
 ### Leakage
 
@@ -165,7 +171,7 @@ intervallo al 95% della differenza che non include 0.
 | **LightGBM calibrato (principale)** | 0,461 | 0,371 | **0,688** | **0,375 [0,370; 0,381]** | **0,272** | **0,1196** | **13,7%** |
 
 **Criterio di successo: superato.** LightGBM − `sub_grade` = **+0,019** di Gini (bootstrap
-accoppiato, IC 95% da +0,014 a +0,024). Per la scorecard la differenza è −0,017 (IC da −0,022 a
+accoppiato, IC 95% da +0,014 a +0,023). Per la scorecard la differenza è −0,017 (IC da −0,022 a
 −0,012).
 
 ![Curve ROC sul test](reports/figures/m5_roc_test.png)
@@ -174,7 +180,8 @@ accoppiato, IC 95% da +0,014 a +0,024). Per la scorecard la differenza è −0,0
 
 Cosa dicono i numeri:
 - **Il modello porta informazione che il grade non ha.** Tra prestiti dello stesso grade, il
-  LightGBM ha un Gini da 0,15 a 0,30.
+  LightGBM ha un Gini da 0,15 a 0,30, contro valori tra −0,01 e 0,20 del `sub_grade`
+  ([tabella](reports/tables/m6_gini_by_grade_test.md)).
 - **Il guadagno complessivo è piccolo.** Rifiutando il 10% dei prestiti più rischiosi, il
   LightGBM intercetta 487 default in più del `sub_grade` su 283.026 prestiti: −0,19 punti di
   default nel portafoglio accettato.
@@ -191,17 +198,24 @@ Dettagli, tabelle e casi individuali sono nel
   sotto sul test (−0,017, significativo). Un modello logistico additivo sui WoE non basta a
   replicare la classificazione del lender.
 - **La calibrazione non regge sul 2015.** Calibrato sul 2014, il LightGBM sottostima il default
-  del 2015 di 1,2 punti, in tutti e 10 i decili. È il drift previsto nella pre-registrazione: non
-  ho ricalibrato dopo aver visto il test. Il rapporto discute come lo gestirebbe una banca
+  del 2015 di 1,2 punti, in tutti e 10 i decili. È il drift annunciato nella pre-registrazione (§3),
+  scritta quando il tasso aggregato del 2015 era già noto dal log di ingestione, ma prima di
+  valutare qualunque modello. Non ho ricalibrato dopo aver visto il test. Il rapporto discute come lo gestirebbe una banca
   (ricalibrazione sulla media di lungo periodo e Margin of Conservatism).
-- **Il vantaggio si è ridotto.** In validation il LightGBM batteva il `sub_grade` di 0,05 punti di
-  Gini; sul test di 0,019. Il benchmark migliora a ogni vintage (0,28 → 0,32 → 0,36) e
-  rende il confronto più severo.
+- **Il vantaggio si è ridotto.** In validation il LightGBM batteva il `sub_grade` di 0,05 di Gini;
+  sul test di 0,019. Il Gini del benchmark cresce da un set all'altro (train 0,28 → validation
+  0,32 → test 0,36) e rende il confronto più severo.
 - **Overfitting del LightGBM.** Gini 0,46 sul train contro 0,37 in validation. Il tuning ha scelto
   la configurazione più regolarizzata, ma il gap resta.
 - **Una variabile non interpretabile.** Nel LightGBM `credit_history_months` ha un effetto
   opposto all'intuizione: la correlazione di 0,93 con `mo_sin_old_rev_tl_op` sposta su
   quest'ultima l'effetto atteso. È segnalato nel rapporto come intervento per la prossima versione.
+- **Un difetto nella scorecard, trovato dopo il freeze.** Nella trasformazione WoE i valori
+  mancanti e «non raccolti» ricevono WoE 0 (la media della popolazione), non il WoE empirico
+  del loro bin, come invece dichiarato. Il modello è congelato e non è stato corretto: con il
+  WoE empirico il Gini della scorecard sul test sarebbe 0,337 invece di 0,340, quindi la
+  conclusione non cambia. Il LightGBM non è toccato. Dettagli nell'errata del
+  [rapporto](reports/validation_report.md#errata-dopo-la-revisione-del-2026-12-18).
 - **Un proxy del tasso scoperto tardi.** `installment` ricostruisce `int_rate` quasi
   perfettamente ed è stato escluso dopo l'EDA, con una deviazione documentata (D1).
 
@@ -211,8 +225,9 @@ Dettagli, tabelle e casi individuali sono nel
   retail europea.
 - **Solo prestiti approvati:** il modello vede soltanto chi è stato accettato. La *reject
   inference* non è trattata, quindi la PD sulla popolazione dei richiedenti è distorta.
-- **Nessuna variabile macro:** il modello non conosce il ciclo economico, ed è per questo che non
-  anticipa il peggioramento del 2015. La Parte 2 le aggiunge, senza miglioramenti
+- **Nessuna variabile macro:** il modello non conosce il ciclo economico e non può anticipare un
+  peggioramento del livello del default come quello del 2015. La Parte 2 aggiunge dati macro
+  real-time: non migliorano la discriminazione e non correggono il livello
   ([sezione 8](#8-parte-2-macro-aspettative-e-nuove-architetture)).
 - **Un solo anno di test**, in una fase di espansione: nessuna evidenza su come il modello si
   comporterebbe in una recessione.
@@ -325,7 +340,8 @@ I comandi della Parte 2 sono nella [sezione 8.6](#86-come-riprodurre-la-parte-2)
 **In una riga.** Sul test 2015, già osservato nella Parte 1:
 - solo **TabM** supera il LightGBM della Parte 1, di **+0,007 di Gini**. Il criterio
   pre-registrato è superato, ma il guadagno è sotto 0,01 e sulla validation aveva segno opposto;
-- FT-Transformer e le macro statali non cambiano la discriminazione;
+- FT-Transformer non supera il LightGBM e le macro statali non danno guadagni rilevanti (con
+  FT-Transformer peggiorano);
 - TabPFN su CPU è peggiore di 0,025;
 - le macro nazionali non correggono il livello del default nel backtest 2011–2014.
 
@@ -333,14 +349,16 @@ I comandi della Parte 2 sono nella [sezione 8.6](#86-come-riprodurre-la-parte-2)
 
 Tre domande, fissate in una seconda pre-registrazione
 ([PREREGISTRATION_v2.md](PREREGISTRATION_v2.md), tag `prereg-v2-freeze`) prima di scaricare dati
-macro o addestrare modelli. Le scelte di implementazione successive sono negli addendum A–G,
-ciascuno committato prima del passo che regola.
+macro o addestrare modelli. Le scelte di implementazione successive sono negli addendum A–G:
+A–C ed E–G sono committati prima del passo che regolano, D è una nota di documentazione scritta
+dopo il training di A6.
 
 1. **Architetture (D1).** Una rete neurale tabellare (TabM, FT-Transformer) o un modello
    foundation (TabPFN-3.5) battono il LightGBM della Parte 1?
-2. **Macro per stato (D2).** Tre variabili statali migliorano la discriminazione:
-   disoccupazione, sua variazione a 12 mesi e variazione annua dei prezzi delle case?
-3. **Livello (D3).** Tre variabili nazionali note alla richiesta correggono il livello della PD:
+2. **Macro per stato (D2).** Tre variabili statali (disoccupazione, sua variazione a 12 mesi,
+   variazione annua dei prezzi delle case) migliorano la discriminazione?
+3. **Livello (D3).** Tre variabili nazionali, già pubblicate un mese prima dell'emissione, correggono il
+   livello della PD:
    - aspettativa SPF sulla disoccupazione;
    - spread BAA;
    - crescita del payroll.
@@ -351,10 +369,11 @@ ciascuno committato prima del passo che regola.
 - dati macro **real-time**: per ogni prestito la vintage ALFRED pubblicata prima della data di
   informazione, mai dati rivisti, con un test di assenza di look-ahead per ogni serie;
 - `addr_state` serve solo a collegare le macro statali, mai come feature;
-- test 2015 usato **una sola volta**, dopo il congelamento degli hash di tutti gli artefatti.
+- nella Parte 2 il test 2015 è predetto **una sola volta**, dopo il congelamento degli hash di
+  tutti gli artefatti.
 
-**Stadio A (discriminazione):** disegno 2×2 {LightGBM, TabM, FT-Transformer} × {senza, con
-macro statali}, più TabPFN. Confronti di Gini sul test con bootstrap accoppiato a 1.000
+**Stadio A (discriminazione):** disegno 3×2 (il 2×2 della pre-registrazione esteso a due reti)
+{LightGBM, TabM, FT-Transformer} × {senza, con macro statali}, più TabPFN. Confronti di Gini sul test con bootstrap accoppiato a 1.000
 ricampionamenti. Per i 4 confronti primari l'IC è al 98,75% (Bonferroni per 4).
 
 **Stadio B (livello):** `logit(PD) = logit(PD_base) + a + b'·macro_t`, regressione logistica con
@@ -370,20 +389,22 @@ crescente 2011–2014.
 | A5 − A1: TabPFN vs LightGBM (20.000 prestiti) | **−0,0245** | [−0,0387; −0,0101] | −0,0239 | non superato: TabPFN peggiore |
 | A2 − A1: LightGBM con vs senza macro statali | +0,00004 | [−0,0010; +0,0010] | −0,0014 | non superato |
 
-Differenze sulla PD calibrata. Sulle PD grezze le letture sono le stesse.
+Differenze sulla PD calibrata. Sulle PD grezze le stime puntuali hanno lo stesso ordine di
+grandezza (senza IC); solo A2 − A1 cambia segno, restando praticamente nulla.
 
 ![Differenze di Gini sul test 2015](reports/figures/p2_test_comparisons.png)
 
-- **TabM.** È l'unico braccio che supera il criterio. Il test era già stato osservato solo per
-  A1: TabM è stato addestrato e congelato prima e predetto una sola volta. Il guadagno però è
-  piccolo, non confermato sulla validation e costoso: 4,8 ore di training su CPU contro circa
-  10 s. Un'ipotesi, non verificata: TabM è meno sovradattato (Gini sul train 0,439 contro
+- **TabM.** È l'unico braccio che supera il criterio. Le predizioni sul test erano già state
+  osservate solo per A1 (tasso di default e sottostima erano noti per tutti): TabM è stato
+  addestrato e congelato prima e predetto una sola volta. Il guadagno però è
+  piccolo, non confermato sulla validation e costoso: 4,8 ore di training su CPU per la griglia di 4
+  configurazioni, contro circa 50 s per la griglia di 6 configurazioni del LightGBM (A2). Un'ipotesi, non verificata: TabM è meno sovradattato (Gini sul train 0,439 contro
   0,461), e questo potrebbe aiutarlo in un anno con drift.
 - **Macro statali.** Effetto nullo sul LightGBM, minimo e non robusto su TabM (+0,0009),
   negativo su FT-Transformer (−0,0092, significativo).
 - **TabPFN.** Il risultato misura la configurazione su CPU: un contesto di 10.000 prestiti
   contro 172.988. Sulla validation, con gli stessi 10.000 prestiti, TabPFN batteva un LightGBM
-  addestrato sugli stessi dati (+0,024 di Gini, confronto descrittivo).
+  addestrato sugli stessi dati (+0,023 di Gini, confronto descrittivo).
 - **Calibrazione e stabilità.** Tutti i bracci sottostimano il 2015: PD media 13,4–14,3% contro
   il 14,89% osservato. Il PSI della PD resta sotto 0,02.
 
@@ -398,10 +419,11 @@ Differenze sulla PD calibrata. Sulle PD grezze le letture sono le stesse.
 | B2, costante + macro | 2,11 pp |
 
 Su 48 mesi B2 ha un Brier peggiore di B1: differenza +0,00054, IC al 95% da +0,00043 a
-+0,00066. Il coefficiente del payroll ha **segno opposto all'atteso** in tutte le finestre.
++0,00066. Il coefficiente del payroll ha **segno opposto all'atteso**, significativo, in tutte le finestre
+dal 2010–11 in poi (nella prima, solo 2010, ha il segno atteso e non è significativo).
 
 **2015 (risultato secondario, test già osservato).** B2 è il più vicino al tasso osservato:
-13,71% contro 14,89%, mentre B0 si ferma al 13,05%. Ci arriva però attraverso lo stesso
+13,71% contro 14,89%, mentre B0 si ferma al 13,04%. Ci arriva però attraverso lo stesso
 coefficiente del payroll con il segno sbagliato, in un anno di forte crescita
 dell'occupazione. Non è un'evidenza a favore delle macro. È compatibile con l'ipotesi
 alternativa pre-registrata: il livello del default tra vintage dipende soprattutto da scelte del
@@ -433,6 +455,13 @@ lender che le macro non misurano.
   è stato superato da FT-Transformer.
 - **FT-Transformer con 25 epoche** invece delle 50 pre-registrate, per la regola di tempo. A6 non
   ha raggiunto un plateau e potrebbe essere sottostimato.
+- **TabM con macro (A4) con 50 epoche** invece di 100, per la stessa regola (stima 8,2 ore). La
+  configurazione scelta ha usato tutte le 50 epoche, mentre A3 si era fermato all'epoca 45:
+  il confronto A4 − A3 mescola l'effetto delle macro con quello del limite di epoche.
+- **Backtest dello stadio B non real-time sugli esiti.** Per prevedere l'anno t stima su vintage
+  fino a t−1, i cui default a 36 mesi non erano ancora osservabili all'inizio di t. Le macro
+  sono real-time, gli esiti no: il disegno favorisce l'aggiustamento macro, che risulta
+  comunque peggiore. I modelli di base del backtest riusano gli iperparametri scelti sul 2014.
 - **Contesto di TabPFN** limitato a 10.000 prestiti, con la valutazione su un campione di 20.000
   per set. Il risultato non vale per TabPFN in generale, per esempio su GPU con un contesto più
   ampio.
@@ -453,7 +482,8 @@ campione di TabPFN.
 ```bash
 make macro                                           # dati macro real-time in data/external/
 uv run python -m pd_model.stage_a train a1           # tempi del LightGBM della Parte 1
-uv run python -m pd_model.stage_a train a2           # e così a2s, a3, a4
+uv run python -m pd_model.stage_a train a2           # e così a2s, a3
+uv run python -m pd_model.stage_a train a4 --max-epochs 50   # regola di tempo (§4.5)
 uv run python -m pd_model.stage_a train a6 --max-epochs 25   # e così a7
 uv run python -m pd_model.stage_a train a5 --eval-size 20000
 uv run python -m pd_model.stage_a a5compare          # addendum E: A5 vs LightGBM sul contesto

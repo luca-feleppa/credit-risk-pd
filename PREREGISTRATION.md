@@ -1,7 +1,8 @@
 # Pre-registrazione — Modello PD Lending Club
 
 - **Data di registrazione:** 2026-12-10
-- **Commit di riferimento:** `_hash da inserire dopo il primo commit_`
+- **Commit di riferimento:** primo commit `5940c9f`; freeze prima del test: tag `prereg-freeze`
+  (`8d5a3f0`). Cronologia completa al §11.
 - **Stato:** scelte fissate prima di qualunque analisi dei dati di test (vintage 2015).
 
 > **Abstract (EN).** This document fixes, before any look at the test data, the perimeter, target,
@@ -266,7 +267,7 @@ interpretabile di confronto.
 
   | Modello | Gini train | Gini validation | KS validation | Brier validation |
   |---|---:|---:|---:|---:|
-  | Benchmark `sub_grade` | 0,277 | 0,318 | 0,237 | 0,1143 |
+  | Benchmark `sub_grade` | 0,277 | 0,318 | 0,236 | 0,1143 |
   | Scorecard (calibrata) | 0,332 | 0,326 | 0,235 | 0,1137 |
   | LightGBM non calibrato | 0,461 | 0,370 | 0,270 | 0,1124 |
   | LightGBM calibrato (principale) | 0,461 | 0,371 | 0,270 | 0,1122 |
@@ -290,12 +291,12 @@ interpretabile di confronto.
   - **Calibrazione:** tutti i modelli **sottostimano** il tasso del 2015. LightGBM calibrato: PD
     media 13,7% contro 14,9% osservato (−1,2 punti); sottostima in tutti e 10 i decili, da −0,3
     punti nel decile più basso a −2,1 nel più alto. Scorecard −1,6 punti, benchmark −2,5 (−8,7 nel
-    decile più rischioso). È il drift del tasso di default previsto al §2: come stabilito, la
+    decile più rischioso). È il drift del tasso di default previsto al §3: come stabilito, la
     calibrazione non viene corretta dopo aver visto il test.
   - **Stabilità:** PSI della PD tra train e test sotto 0,1 per tutti i modelli (stabile); tra
-    train e validation 0,008 per il LightGBM.
+    train e validation 0,007 per il LightGBM.
   - Bootstrap: 1.000 ricampionamenti validi su 1.000, seed 42, intervalli percentili.
-- PSI: _da compilare_
+- PSI: vedi la colonna «PSI PD train→test» della tabella sopra e `reports/tables/m5_psi_score.md`.
 
 ## 9. Criterio di successo
 
@@ -309,7 +310,7 @@ bootstrap al 95% della differenza (1.000 ricampionamenti) che **non include 0**.
 | **LightGBM calibrato − benchmark `sub_grade`** (modello principale) | **+0,0186** | **+0,0141 – +0,0235** | **superato** |
 | Scorecard calibrata − benchmark `sub_grade` (secondario) | −0,0171 | −0,0219 – −0,0115 | non superato |
 
-Il margine del modello principale è piccolo in valore assoluto (circa 2 punti di Gini, contro i 5
+Il margine del modello principale è piccolo in valore assoluto (circa 0,02 di Gini, contro 0,05
 della validation) ma l'intervallo non include 0. La scorecard, che non usa le variabili del lender,
 è significativamente peggiore del `sub_grade` sul test: il risultato va riportato come negativo.
 
@@ -412,4 +413,27 @@ risultato viene riportato come negativo, senza modificare il modello.
 
 **Esecuzione:** una sola volta, con `make final` (`python -m pd_model.evaluate --final`, poi
 `python -m pd_model.report`). I risultati vanno nel §8 e nel §9 citando l'hash del commit di freeze.
+
+## Nota di revisione (2026-12-18, dopo una revisione del repository)
+
+Il testo dei §1–§12 resta quello congelato. Questa nota corregge tre affermazioni che, rilette
+dopo la valutazione, sono più forti di quanto è successo. Nessuna cambia modelli o risultati.
+
+- **«Prima di qualunque analisi dei dati di test».** Le scelte sono state fissate prima di
+  valutare qualunque modello sul test e prima di qualunque analisi che usasse il target del
+  test. L'EDA del milestone 3 però aveva già calcolato, senza target, PSI, quote di missing e
+  distribuzioni delle feature anche sul 2015. Il tasso di default aggregato del 2015 era noto
+  dal log di ingestione (§3). L'esclusione E6 (`initial_list_status`) cita il PSI
+  train → test (0,77); quello train → validation è 0,43, sempre sopra la soglia di 0,25.
+- **«La calibrazione non cambia l'ordinamento» (§7).** L'isotonica non inverte l'ordine, ma è
+  costante a tratti e crea pari merito (81 livelli di PD distinti sulla validation, 213 sul test). Il
+  Gini cambia di poco (test 0,3757 non calibrato contro 0,3754 calibrato). La scelta del modello
+  principale, fatta sulle PD non calibrate, non ne dipende, e il criterio di successo è
+  superato con l'una e con l'altra PD.
+- **«Codice speciale con un bin proprio» (§6.1, B1).** Il bin esiste nel binning, ma la
+  trasformazione WoE usa i default di `optbinning` (`metric_special=0`, `metric_missing=0`):
+  i valori «non raccolti» e mancanti ricevono WoE 0, non il WoE empirico del loro bin. Il
+  difetto è dichiarato e quantificato nell'errata del rapporto di validazione. La scorecard è
+  congelata e non è stata corretta: con il WoE empirico il suo Gini sul test sarebbe 0,337
+  invece di 0,340, sempre sotto il benchmark.
 
